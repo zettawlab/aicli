@@ -2,8 +2,6 @@ package tui
 
 import (
 	"strings"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
 // Banner is the zettaw code ASCII logo shown at startup.
@@ -19,31 +17,28 @@ const Tagline = "connect your ai coding agents"
 // Order must match the tab* constants in app.go.
 var TabLabels = []string{"dashboard", "login", "usage", "models", "launch claude"}
 
-// OptionList renders the options vertically:
+// OptionList renders the options vertically, left-aligned:
 //
-//	▸ dashboard      highlighted option (moves with tab/arrows)
-//	  ● usage        chosen option (content shown below)
+//	▸ dashboard      highlighted option (moves with tab/arrows, bg highlight)
+//	  usage          chosen option (content shown below)
 //	    models       other options
 //
 // sel is the highlighted option, active the one whose content is displayed.
 func OptionList(sel, active int, w int) string {
 	var b strings.Builder
 	for i, label := range TabLabels {
+		line := " " + label + "  "
 		switch i {
 		case sel:
-			b.WriteString("  " + TabActiveStyle.Render("▸ "+label))
+			b.WriteString(TabActiveStyle.Render(line))
 		case active:
-			b.WriteString("  " + TabChosenStyle.Render("  ● "+label))
+			b.WriteString(TabChosenStyle.Render(line))
 		default:
-			b.WriteString("  " + TabInactiveStyle.Render("    "+label))
+			b.WriteString(TabInactiveStyle.Render(line))
 		}
 		b.WriteString("\n")
 	}
-	row := strings.TrimSuffix(b.String(), "\n")
-	if w > lipgloss.Width(row) {
-		return lipgloss.PlaceHorizontal(w, lipgloss.Center, row)
-	}
-	return row
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // divider renders a horizontal section separator spanning w columns.

@@ -36,7 +36,8 @@ var (
 				Foreground(DimColor)
 
 	TabActiveStyle = lipgloss.NewStyle().
-			Foreground(BrandColor).
+			Foreground(lipgloss.Color("#FFFFFF")).
+			Background(BrandColor).
 			Bold(true)
 
 	TabChosenStyle = lipgloss.NewStyle().

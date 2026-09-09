@@ -197,26 +197,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
-// moveSel moves the highlight cursor over allowed options.
+// moveSel moves the highlight cursor freely across all options.
 func (a *App) moveSel(dir int) {
 	n := len(TabLabels)
-	for i := 1; i <= n; i++ {
-		t := ((a.sel+dir*i)%n + n) % n
-		if a.selAllowed(t) {
-			a.sel = t
-			return
-		}
-	}
-}
-
-// selAllowed reports whether an option can be highlighted in the current
-// state.
-func (a *App) selAllowed(t int) bool {
-	if a.state == viewLoggedIn {
-		return true
-	}
-	// logged out: only login makes sense
-	return t == tabLogin
+	a.sel = ((a.sel+dir)%n + n) % n
 }
 
 // onEnter handles the enter key for the current state: choose the
@@ -224,9 +208,17 @@ func (a *App) selAllowed(t int) bool {
 func (a *App) onEnter() tea.Cmd {
 	switch a.state {
 	case viewLoggedOut, viewLoginPrompt:
+		if a.sel != tabLogin {
+			// browsing other options logged out: point at login instead
+			a.err = "log in first — choose login"
+			a.sel = tabLogin
+			return nil
+		}
 		a.loginStarted = true
 		a.err = ""
 		return a.Login()
+	case viewPolling:
+		return nil
 	case viewLoggedIn:
 		a.tab = a.sel
 		if a.tab == tabLaunch {
@@ -373,8 +365,8 @@ func (a *App) viewContent() string {
 	return ""
 }
 
-// tabForView highlights the login option while the device flow runs; once
-// signed in the stored tab index rules.
+// tabForView shows login as the chosen option while logged out; once signed
+// in the stored tab index rules.
 func (a *App) tabForView() int {
 	if a.state != viewLoggedIn {
 		return tabLogin
@@ -382,9 +374,10 @@ func (a *App) tabForView() int {
 	return a.tab
 }
 
-// selForView pins the cursor to login while logged out or polling.
+// selForView pins the cursor to login while polling (state is transitional);
+// otherwise the cursor is wherever the user moved it.
 func (a *App) selForView() int {
-	if a.state != viewLoggedIn {
+	if a.state == viewPolling {
 		return tabLogin
 	}
 	return a.sel

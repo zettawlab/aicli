@@ -1,0 +1,9 @@
+# editors
+.vscode/
+.idea/
+*.swp
+
+# go build output
+/zettaw
+cmd/zettaw/zettaw
+*.exe
