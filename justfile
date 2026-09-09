@@ -62,9 +62,11 @@ next-version kind:
     esac
     printf 'v%s.%s.%s\n' "$major" "$minor" "$patch"
 
-# Cut a release: bumps version (patch|minor|major, default patch), creates
-# an annotated tag, and pushes it. Pushing the tag triggers the GitHub
-# Actions release pipeline (goreleaser: binaries + GitHub Release).
+# Cut a release: bumps version (patch|minor|major, default patch), shows the
+# pending changelog for review, then creates an annotated tag and pushes it.
+# Pushing the tag triggers the GitHub Actions release pipeline (goreleaser:
+# binaries + GitHub Release; notes are generated from git history by
+# git-cliff in CI and attached to the release).
 release kind='patch':
     #!/usr/bin/env bash
     set -euo pipefail
@@ -78,7 +80,19 @@ release kind='patch':
       exit 1
     fi
     tag=$(just next-version "{{kind}}")
-    printf 'Cutting release %s ...\n' "$tag"
+    printf '\n=== pending changelog for %s ===\n\n' "$tag"
+    if command -v git-cliff >/dev/null 2>&1; then
+      git cliff --unreleased --strip header
+    else
+      echo "(git-cliff not installed — skipping preview; notes will still be"
+      echo " generated in CI. https://git-cliff.org)"
+    fi
+    printf '\n=== release %s from %s? [y/N] === ' "$tag" "$(git rev-parse --short HEAD)"
+    read -r answer
+    if [ "$answer" != "y" ] && [ "$answer" != "Y" ]; then
+      echo "aborted, nothing was tagged or pushed" >&2
+      exit 1
+    fi
     git tag -a "$tag" -m "Release $tag"
     git push origin "$tag"
     printf 'Pushed %s. GitHub Actions will build artifacts and publish the release.\n' "$tag"

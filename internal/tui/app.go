@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/zettawlab/code/internal/auth"
+	"github.com/zettawlab/code/internal/version"
 )
 
 // App is the root Bubble Tea model: a single bordered box holding the
@@ -441,6 +442,7 @@ func (a *App) View() string {
 	b.WriteString("\n\n")
 	b.WriteString(DimStyle.Render(Tagline + " — "))
 	b.WriteString(CodeStyle.Render("zettaw.ai"))
+	b.WriteString(DimStyle.Render(" · v" + version.Version))
 	b.WriteString("\n")
 	if a.state == viewLoggedIn {
 		b.WriteString(DimStyle.Render("signed in as "))
