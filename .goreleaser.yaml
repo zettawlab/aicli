@@ -1,0 +1,47 @@
+# goreleaser v2 config.
+# Driven by .github/workflows/release.yml on `v*` tag push.
+# Docs: https://goreleaser.com
+version: 2
+
+project_name: zettaw
+
+before:
+  hooks:
+    - go mod tidy
+    # Generate the release notes for the current tag with git-cliff.
+    # Consumed via `--release-notes` (see workflow / release-dry), which
+    # replaces goreleaser's own changelog generation.
+    - git cliff --current --strip header -o RELEASE_NOTES.md
+
+builds:
+  - id: zettaw
+    main: ./cmd/zettaw
+    binary: zettaw
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/zettawlab/code/internal/version.Version={{.Version}}
+      - -X github.com/zettawlab/code/internal/version.Commit={{.Commit}}
+      - -X github.com/zettawlab/code/internal/version.BuildTime={{.Date}}
+
+archives:
+  - formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: zettawlab
+    name: code
+  draft: false
+  prerelease: auto

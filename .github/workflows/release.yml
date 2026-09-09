@@ -1,0 +1,47 @@
+name: release
+
+# Triggered by `just release-(patch|minor|major)` pushing a `v*` tag.
+# Runs goreleaser: builds cross-platform binaries and publishes a GitHub
+# Release with archives and checksums.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # create the GitHub Release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # git-cliff generates the release notes consumed via --release-notes.
+      # Installed as a binary (not via orhun/git-cliff-action) to avoid
+      # leaving a `git-cliff/` dir in the workspace, which trips goreleaser's
+      # dirty-tree check.
+      - name: Install git-cliff
+        run: |
+          set -euo pipefail
+          v=2.13.1
+          curl -sSL "https://github.com/orhun/git-cliff/releases/download/v${v}/git-cliff-${v}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C /tmp
+          install -m 0755 "/tmp/git-cliff-${v}/git-cliff" /usr/local/bin/git-cliff
+          git-cliff --version
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          # RELEASE_NOTES.md is produced by the git-cliff before-hook.
+          args: release --clean --release-notes=RELEASE_NOTES.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
