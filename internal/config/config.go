@@ -1,0 +1,57 @@
+// Package config holds CLI configuration: API endpoint, IdP endpoints, and
+// the local credentials path.
+package config
+
+import (
+	"os"
+	"path/filepath"
+)
+
+// Config carries the runtime endpoints for the CLI. Values are overridable
+// via environment variables for local development.
+type Config struct {
+	// APIBaseURL is the Console API root (no trailing slash).
+	APIBaseURL string
+	// Issuer is the OIDC issuer URL of the zettaw IdP (Logto).
+	Issuer string
+	// ClientID is the public CLI OAuth client id (device-code flow).
+	ClientID string
+	// Audience is the API resource indicator requested on token exchange.
+	Audience string
+	// Scopes requested at the device authorization endpoint.
+	Scopes []string
+	// CredentialsPath is where the CLI persists tokens between runs.
+	CredentialsPath string
+}
+
+const (
+	defaultAPIBaseURL = "https://api-ai.zettaw.com"
+	defaultIssuer     = "https://auth.zettaw.com/oidc"
+	defaultClientID   = "zettaw-cli"
+	defaultAudience   = "https://api.zettaw.ai"
+)
+
+// Load builds the Config from defaults and environment overrides
+// (ZETTAW_API_URL, ZETTAW_ISSUER, ZETTAW_CLIENT_ID, ZETTAW_AUDIENCE).
+func Load() Config {
+	cfg := Config{
+		APIBaseURL: envOr("ZETTAW_API_URL", defaultAPIBaseURL),
+		Issuer:     envOr("ZETTAW_ISSUER", defaultIssuer),
+		ClientID:   envOr("ZETTAW_CLIENT_ID", defaultClientID),
+		Audience:   envOr("ZETTAW_AUDIENCE", defaultAudience),
+		Scopes:     []string{"openid", "offline_access", "profile", "email"},
+	}
+	if dir, err := os.UserConfigDir(); err == nil {
+		cfg.CredentialsPath = filepath.Join(dir, "zettaw", "credentials.json")
+	} else {
+		cfg.CredentialsPath = filepath.Join(os.TempDir(), "zettaw-credentials.json")
+	}
+	return cfg
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
