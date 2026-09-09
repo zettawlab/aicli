@@ -7,3 +7,4 @@
 /zettaw
 cmd/zettaw/zettaw
 *.exe
+bin/

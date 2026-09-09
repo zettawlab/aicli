@@ -37,6 +37,9 @@ type App struct {
 	// quitArmed marks the first q/esc: the next q/esc within quitWindow
 	// confirms the quit; any other key disarms it.
 	quitArmed bool
+	// logoutConfirm marks the first enter on logout: a second enter
+	// performs it; choosing any other option resets it.
+	logoutConfirm bool
 }
 
 // authEnv carries what the root model needs beyond the auth client.
@@ -61,6 +64,7 @@ const (
 	tabModels
 	tabLaunch
 	tabLogout
+	tabQuit
 )
 
 // loginState holds the device-code flow data while awaiting approval.
@@ -267,7 +271,7 @@ func (a *App) moveSel(dir int) {
 }
 
 // optVisible reports whether an option is listed in the current state;
-// logout only exists once signed in.
+// logout only exists once signed in, quit always does.
 func (a *App) optVisible(t int) bool {
 	if a.state == viewLoggedIn {
 		return true
@@ -275,11 +279,23 @@ func (a *App) optVisible(t int) bool {
 	return t != tabLogout
 }
 
+// quitOptionCmd quits the app from the quit option; the q/esc arm window
+// doesn't apply — choosing quit in a list is deliberate.
+func (a *App) quitOptionCmd() tea.Cmd {
+	if a.login != nil && a.login.cancel != nil {
+		a.login.cancel()
+	}
+	return tea.Quit
+}
+
 // onEnter handles the enter key for the current state: choose the
 // highlighted option (or start login when logged out).
 func (a *App) onEnter() tea.Cmd {
 	switch a.state {
 	case viewLoggedOut, viewLoginPrompt:
+		if a.sel == tabQuit {
+			return a.quitOptionCmd()
+		}
 		if a.sel != tabLogin {
 			// browsing other options logged out: point at login instead
 			a.err = "log in first — choose login"
@@ -292,19 +308,31 @@ func (a *App) onEnter() tea.Cmd {
 	case viewPolling:
 		return nil
 	case viewLoggedIn:
+		if a.sel == tabQuit {
+			return a.quitOptionCmd()
+		}
 		if a.sel == tabLogout {
-			if err := a.auth.Logout(); err != nil {
-				a.err = err.Error()
+			if a.tab == tabLogout && a.logoutConfirm {
+				// confirmed: wipe the session
+				if err := a.auth.Logout(); err != nil {
+					a.err = err.Error()
+				}
+				a.user = nil
+				a.plan = nil
+				a.usage = nil
+				a.models = nil
+				a.state = viewLoggedOut
+				a.logoutConfirm = false
+				a.sel = tabLogin
+				a.tab = tabLogin
+				return nil
 			}
-			a.user = nil
-			a.plan = nil
-			a.usage = nil
-			a.models = nil
-			a.state = viewLoggedOut
-			a.sel = tabLogin
-			a.tab = tabLogin
+			// first enter on logout asks for confirmation
+			a.tab = tabLogout
+			a.logoutConfirm = true
 			return nil
 		}
+		a.logoutConfirm = false
 		a.tab = a.sel
 		if a.tab == tabLaunch {
 			// Launching claude hands the terminal to another TUI: quit, main
@@ -465,6 +493,9 @@ const (
 func (a *App) viewContent() string {
 	switch a.state {
 	case viewLoggedOut, viewLoginPrompt:
+		if a.sel == tabQuit {
+			return a.viewQuit()
+		}
 		return a.viewLogin()
 	case viewPolling:
 		return a.viewPolling()
@@ -503,6 +534,10 @@ func (a *App) viewTab() string {
 		return a.viewModels()
 	case tabLaunch:
 		return a.viewLaunch()
+	case tabLogout:
+		return a.viewLogout()
+	case tabQuit:
+		return a.viewQuit()
 	}
 	return ""
 }
@@ -649,6 +684,37 @@ func (a *App) viewLaunch() string {
 	b.WriteString(DimStyle.Render("zettaw will hand this terminal to the claude CLI"))
 	b.WriteString("\n")
 	b.WriteString(DimStyle.Render("with your zettaw credentials already configured"))
+	return b.String()
+}
+
+// viewLogout is the logout option: confirmation before wiping the session.
+func (a *App) viewLogout() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("logout"))
+	b.WriteString("\n")
+	if a.logoutConfirm {
+		b.WriteString(ErrorStyle.Render("log out of zettaw?"))
+		b.WriteString("\n")
+		b.WriteString(DimStyle.Render("press ") + CodeStyle.Render("enter") +
+			DimStyle.Render(" to confirm · any other option cancels"))
+	} else {
+		b.WriteString(DimStyle.Render("press ") + CodeStyle.Render("enter") +
+			DimStyle.Render(" to log out (you will need to sign in again)"))
+	}
+	return b.String()
+}
+
+// viewQuit is the quit option: exit the app (session is kept).
+func (a *App) viewQuit() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("quit"))
+	b.WriteString("\n")
+	b.WriteString(DimStyle.Render("press ") + CodeStyle.Render("enter") +
+		DimStyle.Render(" to exit zettaw"))
+	if a.state == viewLoggedIn {
+		b.WriteString("\n")
+		b.WriteString(DimStyle.Render("your session is kept — next run resumes instantly"))
+	}
 	return b.String()
 }
 
