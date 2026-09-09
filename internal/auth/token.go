@@ -40,10 +40,16 @@ func (t *TokenSet) Expired() bool {
 type UserInfo struct {
 	Sub               string `json:"sub"`
 	Name              string `json:"name"`
+	GivenName         string `json:"given_name"`
+	FamilyName        string `json:"family_name"`
+	MiddleName        string `json:"middle_name"`
+	Nickname          string `json:"nickname"`
 	Username          string `json:"username"`
 	Email             string `json:"email"`
 	EmailVerified     bool   `json:"email_verified"`
 	Picture           string `json:"picture"`
+	Profile           string `json:"profile"`
+	Website           string `json:"website"`
 	PreferredUsername string `json:"preferred_username"`
 }
 

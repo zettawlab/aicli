@@ -15,7 +15,7 @@ const Tagline = "connect your ai coding agents"
 
 // TabLabels are the options listed beneath the banner, in tab-index order.
 // Order must match the tab* constants in app.go.
-var TabLabels = []string{"dashboard", "login", "usage", "models", "launch claude"}
+var TabLabels = []string{"login", "usage", "models", "launch claude", "logout"}
 
 // OptionList renders the options vertically, left-aligned:
 //
@@ -24,9 +24,13 @@ var TabLabels = []string{"dashboard", "login", "usage", "models", "launch claude
 //	    models       other options
 //
 // sel is the highlighted option, active the one whose content is displayed.
-func OptionList(sel, active int, w int) string {
+// visible decides which options appear (e.g. logout only when signed in).
+func OptionList(sel, active int, visible func(int) bool) string {
 	var b strings.Builder
 	for i, label := range TabLabels {
+		if visible != nil && !visible(i) {
+			continue
+		}
 		line := " " + label + "  "
 		switch i {
 		case sel:

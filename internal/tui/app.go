@@ -34,6 +34,9 @@ type App struct {
 	loginStarted bool
 	// launchPending is set when the user asked to launch claude.
 	launchPending bool
+	// quitArmed marks the first q/esc: the next q/esc within quitWindow
+	// confirms the quit; any other key disarms it.
+	quitArmed bool
 }
 
 // authEnv carries what the root model needs beyond the auth client.
@@ -53,11 +56,11 @@ const (
 
 // Tab indexes into tui.TabLabels.
 const (
-	tabDashboard = iota
-	tabLogin
+	tabLogin = iota
 	tabUsage
 	tabModels
 	tabLaunch
+	tabLogout
 )
 
 // loginState holds the device-code flow data while awaiting approval.
@@ -85,21 +88,29 @@ type (
 		err error
 	}
 	usageLoadedMsg struct {
+		user   *auth.UserInfo
 		plan   *auth.Plan
 		usage  *auth.Usage
 		models []auth.Model
 	}
 )
 
-// NewApp builds the root model, starting on the login option.
+// NewApp builds the root model. Persisted, unexpired tokens skip the login
+// flow; the app starts on the dashboard.
 func NewApp(a *auth.Client, openURL func(string) error) *App {
-	return &App{
+	app := &App{
 		auth:  a,
 		cfg:   authEnv{OpenURL: openURL},
 		state: viewLoggedOut,
 		sel:   tabLogin,
 		tab:   tabLogin,
 	}
+	if toks := a.Tokens(); toks != nil && !toks.Expired() {
+		app.state = viewLoggedIn
+		app.sel = tabUsage
+		app.tab = tabUsage
+	}
+	return app
 }
 
 // loginTimeout bounds the whole device-code flow; device codes typically
@@ -108,6 +119,10 @@ const loginTimeout = 10 * time.Minute
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
+	if a.state == viewLoggedIn {
+		// resumed session: load profile and dashboard data in the background
+		return a.fetchUsageCmd()
+	}
 	return nil
 }
 
@@ -119,12 +134,44 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		// any key other than q/esc disarms a pending quit confirmation
+		if k := m.String(); k != "q" && k != "esc" {
+			a.quitArmed = false
+		}
 		switch m.String() {
 		case "ctrl+c":
+			// hard exit bypasses the confirmation: terminal-level interrupt
 			if a.login != nil && a.login.cancel != nil {
 				a.login.cancel()
 			}
 			return a, tea.Quit
+		case "q", "esc":
+			// esc has non-quit meanings first (abort login / back to
+			// dashboard); q always goes to quit confirmation.
+			if m.String() == "esc" {
+				if a.state == viewPolling {
+					if a.login != nil && a.login.cancel != nil {
+						a.login.cancel()
+					}
+					a.login = nil
+					a.state = viewLoginPrompt
+					return a, nil
+				}
+				if a.state == viewLoggedIn && a.tab != tabUsage {
+					a.tab = tabUsage
+					a.sel = tabUsage
+					return a, nil
+				}
+			}
+			// armed already? second press within the window quits
+			if a.quitArmed {
+				if a.login != nil && a.login.cancel != nil {
+					a.login.cancel()
+				}
+				return a, tea.Quit
+			}
+			a.quitArmed = true
+			return a, quitArmTimer()
 		case "tab", "down", "j", "right", "l":
 			a.moveSel(1)
 			return a, nil
@@ -133,17 +180,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		case "enter":
 			return a, a.onEnter()
-		case "esc":
-			// esc aborts a pending login; elsewhere it's a no-op so users
-			// don't quit the app by reflex.
-			if a.state == viewPolling {
-				if a.login != nil && a.login.cancel != nil {
-					a.login.cancel()
-				}
-				a.login = nil
-				a.state = viewLoginPrompt
-				return a, nil
-			}
 		case "r":
 			if a.state == viewLoginPrompt && a.err != "" {
 				a.err = ""
@@ -162,8 +198,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case loginDoneMsg:
 		a.state = viewLoggedIn
 		a.user = m.user
-		a.tab = tabDashboard
-		a.sel = tabDashboard
+		a.tab = tabUsage
+		a.sel = tabUsage
 		if a.login != nil {
 			a.login.cancel = nil
 			a.login = nil
@@ -189,18 +225,54 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case usageLoadedMsg:
+		if m.user != nil {
+			a.user = m.user
+		}
 		a.plan = m.plan
 		a.usage = m.usage
 		a.models = m.models
+		return a, nil
+
+	case quitArmExpiredMsg:
+		// window passed without a second press: forget the first one
+		a.quitArmed = false
 		return a, nil
 	}
 	return a, nil
 }
 
-// moveSel moves the highlight cursor freely across all options.
+// quitWindow is how long a first q/esc stays armed awaiting confirmation.
+const quitWindow = 3 * time.Second
+
+// quitArmExpiredMsg disarms the quit confirmation when the window passes.
+type quitArmExpiredMsg struct{}
+
+// quitArmTimer schedules the disarm after quitWindow.
+func quitArmTimer() tea.Cmd {
+	return tea.Tick(quitWindow, func(time.Time) tea.Msg {
+		return quitArmExpiredMsg{}
+	})
+}
+
+// moveSel moves the highlight cursor across visible options.
 func (a *App) moveSel(dir int) {
 	n := len(TabLabels)
-	a.sel = ((a.sel+dir)%n + n) % n
+	for i := 1; i <= n; i++ {
+		t := ((a.sel+dir*i)%n + n) % n
+		if a.optVisible(t) {
+			a.sel = t
+			return
+		}
+	}
+}
+
+// optVisible reports whether an option is listed in the current state;
+// logout only exists once signed in.
+func (a *App) optVisible(t int) bool {
+	if a.state == viewLoggedIn {
+		return true
+	}
+	return t != tabLogout
 }
 
 // onEnter handles the enter key for the current state: choose the
@@ -220,6 +292,19 @@ func (a *App) onEnter() tea.Cmd {
 	case viewPolling:
 		return nil
 	case viewLoggedIn:
+		if a.sel == tabLogout {
+			if err := a.auth.Logout(); err != nil {
+				a.err = err.Error()
+			}
+			a.user = nil
+			a.plan = nil
+			a.usage = nil
+			a.models = nil
+			a.state = viewLoggedOut
+			a.sel = tabLogin
+			a.tab = tabLogin
+			return nil
+		}
 		a.tab = a.sel
 		if a.tab == tabLaunch {
 			// Launching claude hands the terminal to another TUI: quit, main
@@ -250,16 +335,17 @@ func (a *App) Login() tea.Cmd {
 	}
 }
 
-// fetchUsageCmd loads plan, usage, and model pricing in one background call;
-// partial failures degrade to whatever is present.
+// fetchUsageCmd loads profile, plan, usage, and model pricing in one
+// background call; partial failures degrade to whatever is present.
 func (a *App) fetchUsageCmd() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
 		defer cancel()
+		ui, _ := a.auth.UserInfo(ctx)
 		plan, _ := a.auth.FetchPlan(ctx)
 		usage, _ := a.auth.FetchUsage(ctx)
 		models, _ := a.auth.FetchModels(ctx)
-		return usageLoadedMsg{plan: plan, usage: usage, models: models}
+		return usageLoadedMsg{user: ui, plan: plan, usage: usage, models: models}
 	}
 }
 
@@ -328,17 +414,40 @@ func (a *App) View() string {
 	b.WriteString(DimStyle.Render(Tagline + " — "))
 	b.WriteString(CodeStyle.Render("zettaw.ai"))
 	b.WriteString("\n")
+	if a.state == viewLoggedIn {
+		b.WriteString(DimStyle.Render("signed in as "))
+		b.WriteString(CodeStyle.Render(a.userFullName()))
+		if a.user != nil && a.user.Email != "" {
+			b.WriteString(DimStyle.Render(" · "))
+			b.WriteString(DimStyle.Render(a.user.Email))
+		}
+		if a.plan != nil {
+			b.WriteString(DimStyle.Render(" · plan "))
+			b.WriteString(CodeStyle.Render(a.plan.Name))
+		}
+		b.WriteString("\n")
+	}
 
 	// options section
 	b.WriteString(divider(inner))
 	b.WriteString("\n")
-	b.WriteString(OptionList(a.selForView(), a.tabForView(), inner))
+	b.WriteString(OptionList(a.selForView(), a.tabForView(), a.optVisible))
 	b.WriteString("\n")
 
 	// content section
 	b.WriteString(divider(inner))
 	b.WriteString("\n")
 	b.WriteString(a.viewContent())
+	b.WriteString("\n")
+
+	// footer: key hints, or the armed quit confirmation
+	b.WriteString(divider(inner))
+	b.WriteString("\n")
+	if a.quitArmed {
+		b.WriteString(ErrorStyle.Render("press q again to quit"))
+	} else {
+		b.WriteString(DimStyle.Render("tab / ↑ ↓ to move · enter to choose · q to quit"))
+	}
 
 	return Box.Render(b.String())
 }
@@ -386,8 +495,6 @@ func (a *App) selForView() int {
 // viewTab renders the content for the active option.
 func (a *App) viewTab() string {
 	switch a.tab {
-	case tabDashboard:
-		return a.viewDashboard()
 	case tabLogin:
 		return a.viewAccount()
 	case tabUsage:
@@ -430,93 +537,85 @@ func (a *App) viewPolling() string {
 	return b.String()
 }
 
-// viewDashboard is the default signed-in view: current plan and its details.
-func (a *App) viewDashboard() string {
-	var b strings.Builder
-	b.WriteString(TitleStyle.Render("dashboard"))
-	b.WriteString("\n")
-
-	if a.user != nil {
-		name := a.user.Name
-		if name == "" {
-			name = a.user.PreferredUsername
-		}
-		if name == "" {
-			name = a.user.Username
-		}
-		if name == "" {
-			name = a.user.Email
-		}
-		if name != "" {
-			b.WriteString("  user    " + CodeStyle.Render(name) + "\n")
-		}
-	}
-
-	if a.plan != nil {
-		b.WriteString("  plan    " + CodeStyle.Render(a.plan.Name) + "\n")
-		if a.plan.Description != "" {
-			b.WriteString("          " + DimStyle.Render(a.plan.Description) + "\n")
-		}
-		if a.plan.CreditLimit > 0 {
-			b.WriteString("  credits " + formatCredits(a.usage) + " / " + formatNum(a.plan.CreditLimit) + "\n")
-		}
-		if !a.plan.RenewsAt.IsZero() {
-			b.WriteString("  renews  " + DimStyle.Render(a.plan.RenewsAt.Format("Jan 2, 2006")) + "\n")
-		}
-	} else {
-		b.WriteString("  plan    " + DimStyle.Render("loading…") + "\n")
-	}
-	b.WriteString("\n" + DimStyle.Render("tab / ← → to switch options"))
-	return b.String()
-}
-
-// viewAccount is the login option once signed in: whoami.
+// viewAccount is the login option once signed in: the user's key details.
 func (a *App) viewAccount() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render("account"))
 	b.WriteString("\n")
 	b.WriteString(SuccessStyle.Render("✓ signed in"))
 	b.WriteString("\n")
-	if a.user != nil {
-		name := a.user.Name
-		if name == "" {
-			name = a.user.PreferredUsername
+
+	u := a.user
+	if u != nil {
+		rows := []struct{ label, value string }{
+			{"full name", a.userFullName()},
+			{"user id", u.Sub},
+			{"email", u.Email},
+			{"username", u.Username},
 		}
-		if name == "" {
-			name = a.user.Username
+		for _, r := range rows {
+			if r.value != "" {
+				fmt.Fprintf(&b, "  %-16s %s\n", r.label, DimStyle.Render(r.value))
+			}
 		}
-		if name == "" {
-			name = a.user.Email
-		}
-		if name != "" {
-			b.WriteString("  user    " + CodeStyle.Render(name) + "\n")
-		}
-		if a.user.Email != "" {
-			b.WriteString("  email   " + DimStyle.Render(a.user.Email) + "\n")
-		}
+	} else {
+		b.WriteString(DimStyle.Render("loading…") + "\n")
 	}
 	b.WriteString("\n" + DimStyle.Render("tokens are stored in your user config dir"))
 	return b.String()
+}
+
+// userName picks the best display name from the profile.
+func (a *App) userName() string {
+	if a.user == nil {
+		return ""
+	}
+	for _, n := range []string{a.user.Name, a.user.PreferredUsername, a.user.Username, a.user.Email} {
+		if n != "" {
+			return n
+		}
+	}
+	return ""
+}
+
+// userFullName prefers "given family" over the display name, e.g.
+// "viktor ghorbali" instead of just "Viktor".
+func (a *App) userFullName() string {
+	if a.user == nil {
+		return ""
+	}
+	full := strings.TrimSpace(a.user.GivenName + " " + a.user.FamilyName)
+	if full != "" {
+		return full
+	}
+	return a.userName()
 }
 
 func (a *App) viewUsage() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render("usage"))
 	b.WriteString("\n")
-	if a.usage != nil {
-		b.WriteString("  credits used   " + CodeStyle.Render(formatCredits(a.usage)) + "\n")
-		if a.usage.PeriodStart != nil && a.usage.PeriodEnd != nil {
+	if a.usage != nil || a.plan != nil {
+		if a.plan != nil {
+			b.WriteString("  plan           " + CodeStyle.Render(a.plan.Name) + "\n")
+			if a.plan.CreditLimit > 0 {
+				b.WriteString("  credits        " + CodeStyle.Render(formatCredits(a.usage)) +
+					DimStyle.Render(" / ") + formatNum(a.plan.CreditLimit) + "\n")
+			}
+			if !a.plan.RenewsAt.IsZero() {
+				b.WriteString("  renews         " + DimStyle.Render(a.plan.RenewsAt.Format("Jan 2, 2006")) + "\n")
+			}
+		}
+		if a.usage != nil && a.usage.PeriodStart != nil && a.usage.PeriodEnd != nil {
 			b.WriteString("  period         " + DimStyle.Render(
 				a.usage.PeriodStart.Format("Jan 2")+" – "+a.usage.PeriodEnd.Format("Jan 2, 2006")) + "\n")
 		}
-		if len(a.usage.ByModel) > 0 {
+		if a.usage != nil && len(a.usage.ByModel) > 0 {
 			b.WriteString("\n  " + TitleStyle.Render("by model") + "\n")
 			for _, m := range a.usage.ByModel {
 				fmt.Fprintf(&b, "  %-22s %s\n", m.Model, formatNum(m.Credits))
 			}
 		}
-	} else if a.plan != nil {
-		b.WriteString("  credits used   " + CodeStyle.Render(formatCredits(a.usage)) + "\n")
 	} else {
 		b.WriteString(DimStyle.Render("loading…"))
 	}

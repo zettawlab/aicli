@@ -27,7 +27,7 @@ type Config struct {
 const (
 	defaultAPIBaseURL = "https://api-ai.zettaw.com"
 	defaultIssuer     = "https://auth.zettaw.com/oidc"
-	defaultClientID   = "zettaw-cli"
+	defaultClientID   = "47zprs756q91mge2fm0t8"
 	defaultAudience   = "https://api.zettaw.ai"
 )
 

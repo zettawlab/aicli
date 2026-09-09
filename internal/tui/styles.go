@@ -5,8 +5,8 @@ import "github.com/charmbracelet/lipgloss"
 
 // Shared palette and styles for the CLI.
 var (
-	BrandColor   = lipgloss.Color("#7C5CFF") // zettaw violet
-	AccentColor  = lipgloss.Color("#00D1B2") // teal accent
+	BrandColor   = lipgloss.Color("#00D1B2") // zettaw cyan
+	AccentColor  = lipgloss.Color("#3DDC84") // green accent
 	DimColor     = lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#9CA3AF"}
 	ErrorColor   = lipgloss.Color("#FF5C7C")
 	SuccessColor = lipgloss.Color("#3DDC84")
@@ -36,7 +36,7 @@ var (
 				Foreground(DimColor)
 
 	TabActiveStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FFFFFF")).
+			Foreground(lipgloss.Color("#0B1116")).
 			Background(BrandColor).
 			Bold(true)
 
@@ -44,12 +44,12 @@ var (
 			Foreground(AccentColor)
 
 	DividerStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.AdaptiveColor{Light: "#C4B5FD", Dark: "#4C3A8F"})
+			Foreground(lipgloss.AdaptiveColor{Light: "#7BE8D8", Dark: "#0E7A6C"})
 
 	// Box is the single outer container: border + padding, no margin. Its
 	// content is width-managed by the App View, so it stays responsive.
 	Box = lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.AdaptiveColor{Light: "#C4B5FD", Dark: "#4C3A8F"}).
+		BorderForeground(lipgloss.AdaptiveColor{Light: "#7BE8D8", Dark: "#0E7A6C"}).
 		Padding(0, 2)
 )
