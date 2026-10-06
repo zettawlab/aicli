@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,20 +22,21 @@ type App struct {
 	auth *auth.Client
 	cfg  authEnv
 
-	state  viewState
-	sel    int  // highlighted option (cursor)
-	tab    int  // chosen option whose content is displayed
-	focus  bool // true = content pane has keyboard focus (two-level nav)
-	err    string
-	login  *loginState
-	user   *auth.UserInfo
-	plan   *auth.Plan
-	usage  *auth.Usage
-	models []auth.Model
-	keys   *keysState
-	width  int
-	height int
-	proxy  *auth.ProxyStatus
+	state    viewState
+	sel      int  // highlighted option (cursor)
+	tab      int  // chosen option whose content is displayed
+	focus    bool // true = content pane has keyboard focus (two-level nav)
+	err      string
+	login    *loginState
+	user     *auth.UserInfo
+	plan     *auth.Plan
+	usage    *auth.Usage
+	models   []auth.Model
+	modelSel int // highlighted model row in the models table
+	keys     *keysState
+	width    int
+	height   int
+	proxy    *auth.ProxyStatus
 
 	// loginStarted tracks that the user explicitly chose to log in, so the
 	// browser only opens on intent, never automatically.
@@ -672,7 +674,7 @@ func (a *App) View() string {
 // viewSidebarLayout renders the wide-terminal two-pane view all inside one
 // big bordered box: centered heading, divider, panes, divider, footer.
 func (a *App) viewSidebarLayout(inner int) string {
-	contentW := inner - sidebarWidth // sidebar pane renders sidebarWidth-1 content + 1 border col
+	contentW := inner - boxChrome - sidebarWidth // pane column minus the sidebar's border+pad
 	if contentW < minContentW {
 		contentW = minContentW
 	}
@@ -965,16 +967,87 @@ func (a *App) viewModels() string {
 	b.WriteString("\n")
 	if len(a.models) == 0 {
 		b.WriteString(DimStyle.Render("loading…"))
-	} else {
-		fmt.Fprintf(&b, "  %-28s %12s %12s\n",
-			DimStyle.Render("model"), DimStyle.Render("input"), DimStyle.Render("output"))
-		for _, m := range a.models {
-			fmt.Fprintf(&b, "  %-28s %12s %12s\n",
-				CodeStyle.Render(m.Name), m.InputPrice, m.OutputPrice)
-		}
-		b.WriteString("\n" + DimStyle.Render("prices per 1M tokens in USD"))
+		return b.String()
 	}
+
+	// one bar per model, in+out total pricing; rows sorted priciest first.
+	// Column layout:  name | context | bar | amount, with a header row and
+	// a light rule under it so rows read as a real table.
+	sorted := make([]auth.Model, len(a.models))
+	copy(sorted, a.models)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
+			sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
+	})
+	highest := sorted[0].Pricing.InputPrice + sorted[0].Pricing.OutputPrice
+
+	const (
+		colName = 24
+		colCtx  = 9
+	)
+	fmt.Fprintf(&b, "  %s│%s│%s\n",
+		DimStyle.Render(pad("model", colName+1)), DimStyle.Render(pad("context", colCtx+1)),
+		DimStyle.Render("price / 1M tokens"))
+	b.WriteString("  " + DimStyle.Render(strings.Repeat("─", colName+1)) +
+		DimStyle.Render("│") +
+		DimStyle.Render(strings.Repeat("─", colCtx+1)) +
+		DimStyle.Render("│") + "\n")
+	for _, m := range sorted {
+		total := m.Pricing.InputPrice + m.Pricing.OutputPrice
+		fmt.Fprintf(&b, "  %s│%s│%s %s\n",
+			CodeStyle.Render(pad(m.Name, colName+1)),
+			DimStyle.Render(pad(formatCtx(m.ContextWindow), colCtx+1)),
+			priceBar(total, highest), dollar(total))
+	}
+	b.WriteString("\n" + DimStyle.Render("in+out total, USD per 1M tokens · sorted priciest first"))
 	return b.String()
+}
+
+// pad left-aligns s into a n-wide plain chunk (visible width only; escape
+// sequences are appended after padding by the callers' Render calls).
+func pad(s string, n int) string {
+	w := runewidth.StringWidth(s)
+	if w >= n {
+		return s
+	}
+	return s + strings.Repeat(" ", n-w)
+}
+
+// dollar is a fixed-width price amount.
+func dollar(n float64) string {
+	return fmt.Sprintf("$%-5.2f", n)
+}
+
+// priceBar renders a 10-slot bar scaled to max: filled slots as brand
+// cyan ▰, empty slots as dim ▱ — same height class, distinct by color and
+// glyph, so it reads correctly even where color is stripped.
+func priceBar(price, maxP float64) string {
+	const slots = 10
+	if price <= 0 || maxP <= 0 {
+		return DimStyle.Render(strings.Repeat("▱", slots))
+	}
+	frac := price / maxP
+	filled := int(frac*slots + 0.5)
+	if filled < 1 {
+		filled = 1
+	}
+	if filled > slots {
+		filled = slots
+	}
+	return BannerStyle.Render(strings.Repeat("▰", filled)) +
+		DimStyle.Render(strings.Repeat("▱", slots-filled))
+}
+
+// formatCtx shortens a context window to human units.
+func formatCtx(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1000:
+		return fmt.Sprintf("%dK", n/1000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
 }
 
 func (a *App) viewLaunch() string {

@@ -36,9 +36,14 @@ type UsageByModel struct {
 
 // Model is a model offered through zettaw with its pricing.
 type Model struct {
-	Name        string `json:"name"`
-	InputPrice  string `json:"input_price"`
-	OutputPrice string `json:"output_price"`
+	Name          string   `json:"name"`
+	DisplayName   string   `json:"display_name"`
+	Capabilities  []string `json:"capabilities"`
+	ContextWindow int      `json:"context_window"`
+	Pricing       struct {
+		InputPrice  float64 `json:"input_price_per_1m_tokens"`
+		OutputPrice float64 `json:"output_price_per_1m_tokens"`
+	} `json:"pricing"`
 }
 
 // FetchPlan returns the current plan for the logged-in user.
@@ -59,13 +64,17 @@ func (c *Client) FetchUsage(ctx context.Context) (*Usage, error) {
 	return &usage, nil
 }
 
-// FetchModels returns the model catalog with prices.
+// FetchModels returns the model catalog with prices via the console API
+// (public endpoint: no auth token needed).
 func (c *Client) FetchModels(ctx context.Context) ([]Model, error) {
-	var models []Model
-	if err := c.getJSON(ctx, "/v1/models", &models); err != nil {
+	var body struct {
+		Data       []Model    `json:"data"`
+		Pagination Pagination `json:"pagination"`
+	}
+	if err := c.getJSON(ctx, "/v1/models?size=100", &body); err != nil {
 		return nil, fmt.Errorf("auth: models: %w", err)
 	}
-	return models, nil
+	return body.Data, nil
 }
 
 // sendJSON sends an authenticated Console API request with an optional JSON

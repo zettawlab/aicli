@@ -12,10 +12,11 @@ import (
 const (
 	// sidebarWidth is the fixed character width of the left pane, gaps
 	// included (the item text is indented 2, plus a right-margin column).
-	sidebarWidth = 24
-	// minContentW is the floor for the right pane; below this the layout
-	// falls back to the stacked single-column view.
-	minContentW = 46
+	sidebarWidth = 22
+	// minContentW is the floor for the right pane; sized to fit the models
+	// table (name 22 + context 8 + bar 12 + price 7 + margins ≈ 60) without
+	// wrapping; below this the boxed layout overflows gracefully.
+	minContentW = 60
 )
 
 // useSidebar reports whether the terminal is wide enough for the
