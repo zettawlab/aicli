@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/zettawlab/code/internal/auth"
 	"github.com/zettawlab/code/internal/version"
@@ -19,16 +22,19 @@ type App struct {
 	cfg  authEnv
 
 	state  viewState
-	sel    int // highlighted option (cursor)
-	tab    int // chosen option whose content is displayed
+	sel    int  // highlighted option (cursor)
+	tab    int  // chosen option whose content is displayed
+	focus  bool // true = content pane has keyboard focus (two-level nav)
 	err    string
 	login  *loginState
 	user   *auth.UserInfo
 	plan   *auth.Plan
 	usage  *auth.Usage
 	models []auth.Model
+	keys   *keysState
 	width  int
 	height int
+	proxy  *auth.ProxyStatus
 
 	// loginStarted tracks that the user explicitly chose to log in, so the
 	// browser only opens on intent, never automatically.
@@ -63,6 +69,7 @@ const (
 	tabLogin = iota
 	tabUsage
 	tabModels
+	tabKeys
 	tabLaunch
 	tabLogout
 	tabQuit
@@ -78,6 +85,28 @@ type loginState struct {
 type spinnerState struct {
 	frame int
 }
+
+// keysState is the api-keys tab: loaded keys, key cursor, and the create
+// form / confirmation UI layered on top of the list.
+type keysState struct {
+	keys []auth.ApiKey
+	sel  int // highlighted key in the list
+	err  string
+
+	// create form fields, stepping label → expiry → confirm
+	creating   bool
+	step       int // 0 label, 1 expiry, 2 confirm; 3 = done, showing raw key
+	input      string
+	keyName    string // label typed at step 0, kept through later steps
+	created    *auth.CreatedKey
+	createBusy bool
+
+	// revokeConfirm holds the index of a key awaiting a second enter
+	revokeConfirm int // -1 = none
+}
+
+// createExpiries are the choices offered at the expiry step.
+var createExpiries = []string{"7", "30", "90", "365"}
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -97,6 +126,18 @@ type (
 		plan   *auth.Plan
 		usage  *auth.Usage
 		models []auth.Model
+	}
+	proxyCheckedMsg struct {
+		status auth.ProxyStatus
+	}
+	keysLoadedMsg struct {
+		keys []auth.ApiKey
+	}
+	keyCreatedMsg struct {
+		created *auth.CreatedKey
+	}
+	keyRevokedMsg struct {
+		id string
 	}
 )
 
@@ -124,12 +165,76 @@ const loginTimeout = 10 * time.Minute
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
+	cmds := []tea.Cmd{a.checkProxyCmd()}
 	if a.state == viewLoggedIn {
 		// resumed session: load profile and dashboard data in the background
-		return a.fetchUsageCmd()
+		cmds = append(cmds, a.fetchUsageCmd())
 	}
-	return nil
+	return tea.Batch(cmds...)
 }
+
+// fetchKeysCmd loads the user's API keys in the background.
+func (a *App) fetchKeysCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
+		defer cancel()
+		keys, err := a.auth.FetchKeys(ctx)
+		if err != nil {
+			return errMsg{err: err}
+		}
+		return keysLoadedMsg{keys: keys}
+	}
+}
+
+// createKeyCmd submits the create form in the background.
+func (a *App) createKeyCmd(name string, expiresAt time.Time) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
+		defer cancel()
+		created, err := a.auth.CreateKey(ctx, auth.CreateKey{Name: name, ExpiresAt: expiresAt})
+		if err != nil {
+			return errMsg{err: err}
+		}
+		return keyCreatedMsg{created: created}
+	}
+}
+
+// revokeKeyCmd revokes the key by ID in the background.
+func (a *App) revokeKeyCmd(id string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
+		defer cancel()
+		if err := a.auth.RevokeKey(ctx, id); err != nil {
+			return errMsg{err: err}
+		}
+		return keyRevokedMsg{id: id}
+	}
+}
+
+// proxyCheckInterval is how often the proxy status is refreshed.
+const proxyCheckInterval = 30 * time.Second
+
+// checkProxyCmd probes the AI proxy endpoint in the background.
+func (a *App) checkProxyCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), proxyCheckTimeout)
+		defer cancel()
+		st := a.auth.CheckProxy(ctx)
+		return tea.Batch(
+			func() tea.Msg { return proxyCheckedMsg{status: st} },
+			tea.Tick(proxyCheckInterval, func(time.Time) tea.Msg {
+				return proxyRecheckMsg{}
+			}),
+		)()
+	}
+}
+
+// proxyCheckedMsg carries a fresh proxy status; proxyRecheckMsg schedules
+// the next periodic probe.
+type proxyRecheckMsg struct{}
+
+// proxyCheckTimeout bounds a single probe.
+const proxyCheckTimeout = 10 * time.Second
 
 // Update implements tea.Model.
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -143,6 +248,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k := m.String(); k != "q" && k != "esc" {
 			a.quitArmed = false
 		}
+		// two-level nav: when the content pane has focus the focused tab
+		// owns the keys first; the keys tab handles form/list input
+		if a.focus && a.state == viewLoggedIn && a.tab == tabKeys && a.keys != nil {
+			if handled, cmd := a.keysKey(m.String()); handled {
+				return a, cmd
+			}
+		}
 		switch m.String() {
 		case "ctrl+c":
 			// hard exit bypasses the confirmation: terminal-level interrupt
@@ -150,23 +262,28 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.login.cancel()
 			}
 			return a, tea.Quit
-		case "q", "esc":
-			// esc has non-quit meanings first (abort login / back to
-			// dashboard); q always goes to quit confirmation.
-			if m.String() == "esc" {
-				if a.state == viewPolling {
-					if a.login != nil && a.login.cancel != nil {
-						a.login.cancel()
-					}
-					a.login = nil
-					a.state = viewLoginPrompt
-					return a, nil
+		case "right", "l", "enter":
+			// right (or enter) drills in: opens the highlighted tab and moves
+			// keyboard focus to the content pane
+			return a, a.onEnter()
+		case "left", "esc":
+			// left (or esc) backs out: content pane → menu
+			if a.state == viewPolling {
+				if a.login != nil && a.login.cancel != nil {
+					a.login.cancel()
 				}
-				if a.state == viewLoggedIn && a.tab != tabUsage {
-					a.tab = tabUsage
-					a.sel = tabUsage
-					return a, nil
-				}
+				a.login = nil
+				a.state = viewLoginPrompt
+				return a, nil
+			}
+			if a.state == viewLoggedIn && a.focus {
+				a.focus = false
+				return a, nil
+			}
+			if m.String() == "esc" && a.state == viewLoggedIn && a.tab != tabUsage {
+				a.tab = tabUsage
+				a.sel = tabUsage
+				return a, nil
 			}
 			// armed already? second press within the window quits
 			if a.quitArmed {
@@ -177,14 +294,22 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			a.quitArmed = true
 			return a, quitArmTimer()
-		case "tab", "down", "j", "right", "l":
+		case "q":
+			// armed already? second press within the window quits
+			if a.quitArmed {
+				if a.login != nil && a.login.cancel != nil {
+					a.login.cancel()
+				}
+				return a, tea.Quit
+			}
+			a.quitArmed = true
+			return a, quitArmTimer()
+		case "down", "j":
 			a.moveSel(1)
 			return a, nil
-		case "shift+tab", "up", "k", "left", "h":
+		case "up", "k":
 			a.moveSel(-1)
 			return a, nil
-		case "enter":
-			return a, a.onEnter()
 		case "r":
 			if a.state == viewLoginPrompt && a.err != "" {
 				a.err = ""
@@ -212,6 +337,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.fetchUsageCmd()
 
 	case errMsg:
+		if a.state == viewLoggedIn && a.tab == tabKeys && a.keys != nil {
+			// surface fetch/create/revoke errors inside the keys tab
+			a.keys.err = m.err.Error()
+			a.keys.createBusy = false
+			return a, nil
+		}
 		a.err = m.err.Error()
 		if a.state == viewPolling {
 			a.state = viewLoginPrompt
@@ -242,6 +373,39 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// window passed without a second press: forget the first one
 		a.quitArmed = false
 		return a, nil
+
+	case proxyCheckedMsg:
+		st := m.status
+		a.proxy = &st
+		return a, nil
+
+	case proxyRecheckMsg:
+		return a, a.checkProxyCmd()
+
+	case keysLoadedMsg:
+		if a.keys == nil {
+			a.keys = &keysState{revokeConfirm: -1}
+		}
+		a.keys.keys = m.keys
+		a.keys.err = ""
+		if a.keys.sel >= len(m.keys) {
+			a.keys.sel = max(0, len(m.keys)-1)
+		}
+		return a, nil
+
+	case keyCreatedMsg:
+		if a.keys != nil {
+			a.keys.createBusy = false
+			a.keys.created = m.created
+			a.keys.step = 3 // show the one-time raw key
+		}
+		return a, a.fetchKeysCmd()
+
+	case keyRevokedMsg:
+		if a.keys != nil {
+			a.keys.revokeConfirm = -1
+		}
+		return a, a.fetchKeysCmd()
 	}
 	return a, nil
 }
@@ -322,6 +486,7 @@ func (a *App) onEnter() tea.Cmd {
 				a.plan = nil
 				a.usage = nil
 				a.models = nil
+				a.keys = nil
 				a.state = viewLoggedOut
 				a.logoutConfirm = false
 				a.sel = tabLogin
@@ -335,6 +500,14 @@ func (a *App) onEnter() tea.Cmd {
 		}
 		a.logoutConfirm = false
 		a.tab = a.sel
+		a.focus = true // enter opens a tab: focus moves to the content pane
+		if a.tab == tabKeys {
+			// entering the keys tab (re)loads the list
+			if a.keys == nil {
+				a.keys = &keysState{revokeConfirm: -1}
+			}
+			return a.fetchKeysCmd()
+		}
 		if a.tab == tabLaunch {
 			// Launching claude hands the terminal to another TUI: quit, main
 			// runs the launcher after teardown.
@@ -430,11 +603,16 @@ func spinnerTick(ls *loginState) tea.Cmd {
 	})
 }
 
-// View implements tea.Model: one box, sections stacked inside.
+// View implements tea.Model: sidebar+content side by side on wide terminals,
+// stacked sections on narrow ones.
 func (a *App) View() string {
 	// columns available inside the border + padding; floored so the box
 	// overflows instead of squashing on very narrow terminals
 	inner := max(a.width-boxChrome, minInner)
+
+	if a.useSidebar() {
+		return a.viewSidebarLayout(inner)
+	}
 
 	var b strings.Builder
 	// banner section
@@ -443,6 +621,19 @@ func (a *App) View() string {
 	b.WriteString(DimStyle.Render(Tagline + " — "))
 	b.WriteString(CodeStyle.Render("zettaw.ai"))
 	b.WriteString(DimStyle.Render(" · v" + version.Version))
+	b.WriteString("\n")
+	// proxy availability line
+	b.WriteString(DimStyle.Render("proxy "))
+	b.WriteString(LinkStyle.Render("ai.zettaw.com"))
+	switch {
+	case a.proxy == nil:
+		b.WriteString(DimStyle.Render(" · checking…"))
+	case a.proxy.Up:
+		b.WriteString(SuccessStyle.Render(" ● up"))
+		b.WriteString(DimStyle.Render(" " + a.proxy.Latency.Round(time.Millisecond).String()))
+	default:
+		b.WriteString(ErrorStyle.Render(" ● unreachable"))
+	}
 	b.WriteString("\n")
 	if a.state == viewLoggedIn {
 		b.WriteString(DimStyle.Render("signed in as "))
@@ -473,22 +664,129 @@ func (a *App) View() string {
 	// footer: key hints, or the armed quit confirmation
 	b.WriteString(divider(inner))
 	b.WriteString("\n")
-	if a.quitArmed {
-		b.WriteString(ErrorStyle.Render("press q again to quit"))
-	} else {
-		b.WriteString(DimStyle.Render("tab / ↑ ↓ to move · enter to choose · q to quit"))
-	}
+	b.WriteString(a.footerHint())
 
 	return Box.Render(b.String())
+}
+
+// viewSidebarLayout renders the wide-terminal two-pane view all inside one
+// big bordered box: centered heading, divider, panes, divider, footer.
+func (a *App) viewSidebarLayout(inner int) string {
+	contentW := inner - sidebarWidth // sidebar pane renders sidebarWidth-1 content + 1 border col
+	if contentW < minContentW {
+		contentW = minContentW
+	}
+	h := a.paneHeight()
+
+	left := lipgloss.NewStyle().Height(h).Render(a.viewSidebar())
+	left = SidebarPane.Render(left)
+
+	right := lipgloss.NewStyle().Width(contentW).Render(wrapLines(a.viewContent(), contentW))
+
+	joined := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+
+	var b strings.Builder
+	if a.showHeading() {
+		b.WriteString(BannerStyle.Render(Banner))
+		b.WriteString("\n\n")
+		b.WriteString(DimStyle.Render(Tagline+" — ") + CodeStyle.Render("zettaw.ai") +
+			DimStyle.Render(" · v"+version.Version))
+		b.WriteString("\n")
+	}
+	// panes section
+	b.WriteString(divider(inner))
+	b.WriteString("\n")
+	b.WriteString(joined)
+	b.WriteString("\n")
+	// footer
+	b.WriteString(divider(inner))
+	b.WriteString("\n")
+	b.WriteString(a.footerHint())
+	return Box.Render(b.String())
+}
+
+// paneMinRows is the smallest usable pane height.
+const paneMinRows = 8
+
+// paneHeight is the vertical space the panes get inside the box.
+func (a *App) paneHeight() int {
+	h := a.height - boxChromeV
+	if a.showHeading() {
+		h -= bannerRows + 2 + 1 // banner rows, blank line, tagline line… adjusted below
+		h++                     // tagline rides the same section as banner (2 lines total)
+	}
+	// dividers: rows for the section separators and footer line
+	h -= 4
+	if h < paneMinRows {
+		return paneMinRows
+	}
+	return h
+}
+
+// showHeading reports whether the heading banner section fits.
+func (a *App) showHeading() bool {
+	return a.height >= boxChromeV+paneMinRows+bannerRows+6
+}
+
+// footerHint is the bottom key-hints line (or armed quit notice).
+func (a *App) footerHint() string {
+	if a.quitArmed {
+		return ErrorStyle.Render("press q again to quit")
+	}
+	if a.state == viewLoggedIn && a.tab == tabKeys && a.focus {
+		return DimStyle.Render("↑ ↓ select · n create · enter revoke · r refresh · ← back to menu")
+	}
+	return DimStyle.Render("↑ ↓ move · → open · ← menu · q to quit")
+}
+
+// wrapLines hard-wraps each line to w visible columns, keeping ANSI styling.
+func wrapLines(s string, w int) string {
+	if w <= 0 {
+		return s
+	}
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		row := ""
+		width := 0
+		i := 0
+		for i < len(line) {
+			// skip ANSI escape sequences without counting their width
+			if line[i] == '\x1b' {
+				j := strings.IndexByte(line[i:], 'm')
+				if j < 0 {
+					row += line[i:]
+					break
+				}
+				row += line[i : i+j+1]
+				i += j + 1
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(line[i:])
+			row += string(r)
+			width += runewidth.RuneWidth(r)
+			if width >= w {
+				out = append(out, row)
+				row = ""
+				width = 0
+			}
+			i += size
+		}
+		out = append(out, row)
+	}
+	return strings.Join(out, "\n")
 }
 
 const (
 	// boxChrome is what Box consumes horizontally: 2 border columns +
 	// 4 padding columns (Padding(0, 2) = 2 each side).
 	boxChrome = 6
+	// boxChromeV is what Box consumes vertically: 2 border rows.
+	boxChromeV = 2
 	// minInner is the floor for the content width; below this the banner
 	// itself would wrap, so the box overflows rather than squash.
 	minInner = 40
+	// bannerRows is the banner.txt line count.
+	bannerRows = 3
 )
 
 // viewContent renders the lower section of the box.
@@ -534,6 +832,8 @@ func (a *App) viewTab() string {
 		return a.viewUsage()
 	case tabModels:
 		return a.viewModels()
+	case tabKeys:
+		return a.viewKeys()
 	case tabLaunch:
 		return a.viewLaunch()
 	case tabLogout:

@@ -32,6 +32,11 @@ var (
 	SuccessStyle = lipgloss.NewStyle().
 			Foreground(SuccessColor)
 
+	// LinkStyle marks endpoint addresses: cyan, underlined — reads as a URL.
+	LinkStyle = lipgloss.NewStyle().
+			Foreground(BrandColor).
+			Underline(true)
+
 	TabInactiveStyle = lipgloss.NewStyle().
 				Foreground(DimColor)
 
@@ -42,6 +47,15 @@ var (
 
 	TabChosenStyle = lipgloss.NewStyle().
 			Foreground(AccentColor)
+
+	// SidebarItemActive highlights the cursor row in the sidebar: brand
+	// background, negative left margin so the bar bleeds into the padding.
+	SidebarItemActive = lipgloss.NewStyle().
+				Foreground(lipgloss.Color("#0B1116")).
+				Background(BrandColor).
+				Bold(true).
+				Padding(0, 1).
+				MarginLeft(-2)
 
 	DividerStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.AdaptiveColor{Light: "#7BE8D8", Dark: "#0E7A6C"})

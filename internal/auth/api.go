@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,33 +68,83 @@ func (c *Client) FetchModels(ctx context.Context) ([]Model, error) {
 	return models, nil
 }
 
-// getJSON performs an authenticated GET against the Console API and decodes
-// the response into out.
-func (c *Client) getJSON(ctx context.Context, path string, out any) error {
+// sendJSON sends an authenticated Console API request with an optional JSON
+// body (nil body omits Content-Type); callers own the response body.
+func (c *Client) sendJSON(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	c.mu.Lock()
 	toks := c.toks
 	base := c.cfg.APIBaseURL
 	c.mu.Unlock()
 	if toks == nil || toks.AccessToken == "" {
-		return ErrNotLoggedIn
+		return nil, ErrNotLoggedIn
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, rdr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+toks.AccessToken)
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return c.http.Do(req)
+}
+
+// getJSON performs an authenticated GET against the Console API and decodes
+// the response into out.
+func (c *Client) getJSON(ctx context.Context, path string, out any) error {
+	resp, err := c.sendJSON(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("%s: %s", resp.Status, string(body))
+		return fmt.Errorf("%s", statusErr(resp))
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+}
+
+// statusErr turns a non-success response into "status: body", reading up to
+// 512 bytes for the error message.
+func statusErr(resp *http.Response) string {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return fmt.Sprintf("%s: %s", resp.Status, string(body))
+}
+
+// ProxyStatus is the availability of the AI proxy endpoint.
+type ProxyStatus struct {
+	URL     string
+	Up      bool
+	Latency time.Duration
+}
+
+// CheckProxy probes the AI proxy endpoint with a lightweight request and
+// reports reachability and round-trip latency. No auth needed.
+func (c *Client) CheckProxy(ctx context.Context) ProxyStatus {
+	c.mu.Lock()
+	url := c.cfg.ProxyURL
+	c.mu.Unlock()
+	start := time.Now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return ProxyStatus{URL: url, Up: false}
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return ProxyStatus{URL: url, Up: false}
+	}
+	defer resp.Body.Close()
+	// any HTTP response counts as up; we only care that the endpoint answers
+	return ProxyStatus{URL: url, Up: true, Latency: time.Since(start)}
 }
 
 // ErrNotLoggedIn is returned by API fetches without a stored access token.

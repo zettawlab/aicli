@@ -12,6 +12,8 @@ import (
 type Config struct {
 	// APIBaseURL is the Console API root (no trailing slash).
 	APIBaseURL string
+	// ProxyURL is the AI proxy endpoint the CLI checks for availability.
+	ProxyURL string
 	// Issuer is the OIDC issuer URL of the zettaw IdP (Logto).
 	Issuer string
 	// ClientID is the public CLI OAuth client id (device-code flow).
@@ -26,16 +28,19 @@ type Config struct {
 
 const (
 	defaultAPIBaseURL = "https://api-ai.zettaw.com"
+	defaultProxyURL   = "https://ai.zettaw.com"
 	defaultIssuer     = "https://auth.zettaw.com/oidc"
 	defaultClientID   = "47zprs756q91mge2fm0t8"
 	defaultAudience   = "https://api.zettaw.ai"
 )
 
 // Load builds the Config from defaults and environment overrides
-// (ZETTAW_API_URL, ZETTAW_ISSUER, ZETTAW_CLIENT_ID, ZETTAW_AUDIENCE).
+// (ZETTAW_API_URL, ZETTAW_PROXY_URL, ZETTAW_ISSUER, ZETTAW_CLIENT_ID,
+// ZETTAW_AUDIENCE).
 func Load() Config {
 	cfg := Config{
 		APIBaseURL: envOr("ZETTAW_API_URL", defaultAPIBaseURL),
+		ProxyURL:   envOr("ZETTAW_PROXY_URL", defaultProxyURL),
 		Issuer:     envOr("ZETTAW_ISSUER", defaultIssuer),
 		ClientID:   envOr("ZETTAW_CLIENT_ID", defaultClientID),
 		Audience:   envOr("ZETTAW_AUDIENCE", defaultAudience),

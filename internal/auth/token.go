@@ -108,7 +108,9 @@ func (c *Client) BeginLogin(ctx context.Context) (*DeviceAuthResponse, error) {
 	vals := url.Values{
 		"client_id": []string{c.cfg.ClientID},
 		"scope":     []string{strings.Join(c.cfg.Scopes, " ")},
-		"audience":  []string{c.cfg.Audience},
+		// resource makes the IdP issue an audience-bound JWT access token;
+		// without it Logto returns an opaque token the Console API rejects
+		"resource": []string{c.cfg.Audience},
 	}
 	body, err := c.postForm(ctx, endpoint, vals)
 	if err != nil {
@@ -153,6 +155,8 @@ func (c *Client) PollLogin(ctx context.Context, dev *DeviceAuthResponse) (*Token
 			"client_id":   []string{c.cfg.ClientID},
 			"grant_type":  []string{"urn:ietf:params:oauth:grant-type:device_code"},
 			"device_code": []string{dev.DeviceCode},
+			// resource must repeat at the token grant, or the token is opaque
+			"resource": []string{c.cfg.Audience},
 		}
 		body, err := c.postForm(ctx, tokenEndpoint, vals)
 		if err == nil {
