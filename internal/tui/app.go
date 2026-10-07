@@ -92,23 +92,26 @@ type spinnerState struct {
 	frame int
 }
 
-// keysState is the api-keys tab: loaded keys, key cursor, and the create
-// form / confirmation UI layered on top of the list.
+// keysState is the api-keys tab: loaded keys, button cursor, the highlighted
+// list row, the expiry option cursor, and the create form/confirmation UI.
 type keysState struct {
 	keys []auth.ApiKey
-	sel  int // highlighted key in the list
 	err  string
 
-	// create form fields, stepping label → expiry → confirm
+	btn     int // 0 create, 1 revoke, 2+ = list row r-2
+	lastKey int // most recent list row the cursor visited, -1 = none
+
+	// create form
 	creating   bool
-	step       int // 0 label, 1 expiry, 2 confirm; 3 = done, showing raw key
+	step       int // stepName/1/2; 3 = done, showing raw key
 	input      string
-	keyName    string // label typed at step 0, kept through later steps
+	keyName    string
+	expiryIdx  int // focused expiry option
 	created    *auth.CreatedKey
 	createBusy bool
 
-	// revokeConfirm holds the index of a key awaiting a second enter
-	revokeConfirm int // -1 = none
+	revokeConfirm int // index of a key awaiting a second enter; -1 = none
+	revokeArmed   bool
 }
 
 // createExpiries are the choices offered at the expiry step.
@@ -428,12 +431,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case keysLoadedMsg:
 		if a.keys == nil {
-			a.keys = &keysState{revokeConfirm: -1}
+			a.keys = &keysState{revokeConfirm: -1, lastKey: -1}
 		}
 		a.keys.keys = m.keys
 		a.keys.err = ""
-		if a.keys.sel >= len(m.keys) {
-			a.keys.sel = max(0, len(m.keys)-1)
+		// keep the cursor inside the shrunken list
+		maxRow := 1 + len(m.keys)
+		if a.keys.btn > maxRow {
+			a.keys.btn = maxRow
 		}
 		return a, nil
 
@@ -548,7 +553,7 @@ func (a *App) onEnter() tea.Cmd {
 		if a.tab == tabKeys {
 			// entering the keys tab (re)loads the list
 			if a.keys == nil {
-				a.keys = &keysState{revokeConfirm: -1}
+				a.keys = &keysState{revokeConfirm: -1, lastKey: -1}
 			}
 			return a.fetchKeysCmd()
 		}
@@ -1096,6 +1101,37 @@ func (a *App) viewModels() string {
 // sequences are appended after padding by the callers' Render calls).
 func pad(s string, n int) string {
 	w := runewidth.StringWidth(s)
+	if w >= n {
+		return s
+	}
+	return s + strings.Repeat(" ", n-w)
+}
+
+// escapedWidth measures the visible width of a possibly ANSI-styled string:
+// escape sequences are skipped, all other runes counted via runewidth.
+func escapedWidth(s string) int {
+	w := 0
+	i := 0
+	for i < len(s) {
+		if s[i] == '\x1b' {
+			j := strings.IndexByte(s[i:], 'm')
+			if j < 0 {
+				break
+			}
+			i += j + 1
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		w += runewidth.RuneWidth(r)
+		i += size
+	}
+	return w
+}
+
+// padStyled left-aligns a styled cell to n visible columns, padding after
+// the trailing style reset so the next column starts on the grid.
+func padStyled(s string, n int) string {
+	w := escapedWidth(s)
 	if w >= n {
 		return s
 	}
