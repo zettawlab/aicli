@@ -24,6 +24,8 @@ type Config struct {
 	Scopes []string
 	// CredentialsPath is where the CLI persists tokens between runs.
 	CredentialsPath string
+	// SettingsPath is where the CLI persists user preferences.
+	SettingsPath string
 }
 
 const (
@@ -48,8 +50,10 @@ func Load() Config {
 	}
 	if dir, err := os.UserConfigDir(); err == nil {
 		cfg.CredentialsPath = filepath.Join(dir, "zettaw", "credentials.json")
+		cfg.SettingsPath = filepath.Join(dir, "zettaw", "settings.json")
 	} else {
 		cfg.CredentialsPath = filepath.Join(os.TempDir(), "zettaw-credentials.json")
+		cfg.SettingsPath = filepath.Join(os.TempDir(), "zettaw-settings.json")
 	}
 	return cfg
 }

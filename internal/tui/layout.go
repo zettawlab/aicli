@@ -4,7 +4,6 @@ package tui
 
 import (
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -38,15 +37,6 @@ func (a *App) viewSidebar() string {
 	var b strings.Builder
 
 	b.WriteString(BannerStyle.Render("zettaw code") + "\n")
-	switch {
-	case a.proxy == nil:
-		b.WriteString(DimStyle.Render("checking…"))
-	case a.proxy.Up:
-		b.WriteString(SuccessStyle.Render("● up"))
-		b.WriteString(DimStyle.Render(" " + a.proxy.Latency.Round(time.Millisecond).String()))
-	default:
-		b.WriteString(ErrorStyle.Render("● unreachable"))
-	}
 
 	b.WriteString("\n\n")
 	// menu items two-space indented; the highlighted one gets the active

@@ -13,6 +13,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"github.com/zettawlab/code/internal/auth"
+	"github.com/zettawlab/code/internal/config"
 	"github.com/zettawlab/code/internal/version"
 )
 
@@ -22,21 +23,24 @@ type App struct {
 	auth *auth.Client
 	cfg  authEnv
 
-	state    viewState
-	sel      int  // highlighted option (cursor)
-	tab      int  // chosen option whose content is displayed
-	focus    bool // true = content pane has keyboard focus (two-level nav)
-	err      string
-	login    *loginState
-	user     *auth.UserInfo
-	plan     *auth.Plan
-	usage    *auth.Usage
-	models   []auth.Model
-	modelSel int // highlighted model row in the models table
-	keys     *keysState
-	width    int
-	height   int
-	proxy    *auth.ProxyStatus
+	state        viewState
+	sel          int  // highlighted option (cursor)
+	tab          int  // chosen option whose content is displayed
+	focus        bool // true = content pane has keyboard focus (two-level nav)
+	err          string
+	login        *loginState
+	user         *auth.UserInfo
+	plan         *auth.Plan
+	usage        *auth.Usage
+	models       []auth.Model
+	modelSel     int    // highlighted model row in the models table
+	chosen       string // selected model name (persisted preference)
+	modelMsg     string // transient feedback after choosing a model
+	settingsPath string // where the chosen model persists
+	keys         *keysState
+	width        int
+	height       int
+	proxy        *auth.ProxyStatus
 
 	// loginStarted tracks that the user explicitly chose to log in, so the
 	// browser only opens on intent, never automatically.
@@ -145,13 +149,17 @@ type (
 
 // NewApp builds the root model. Persisted, unexpired tokens skip the login
 // flow; the app starts on the dashboard.
-func NewApp(a *auth.Client, openURL func(string) error) *App {
+func NewApp(a *auth.Client, openURL func(string) error, setPath string) *App {
 	app := &App{
-		auth:  a,
-		cfg:   authEnv{OpenURL: openURL},
-		state: viewLoggedOut,
-		sel:   tabLogin,
-		tab:   tabLogin,
+		auth:         a,
+		cfg:          authEnv{OpenURL: openURL},
+		state:        viewLoggedOut,
+		sel:          tabLogin,
+		tab:          tabLogin,
+		settingsPath: setPath,
+	}
+	if s, err := config.LoadSettings(setPath); err == nil {
+		app.chosen = s.Model
 	}
 	if toks := a.Tokens(); toks != nil && !toks.Expired() {
 		app.state = viewLoggedIn
@@ -252,9 +260,43 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// two-level nav: when the content pane has focus the focused tab
 		// owns the keys first; the keys tab handles form/list input
-		if a.focus && a.state == viewLoggedIn && a.tab == tabKeys && a.keys != nil {
+		if a.focus && a.state == viewLoggedIn && a.keys != nil && a.tab == tabKeys {
 			if handled, cmd := a.keysKey(m.String()); handled {
 				return a, cmd
+			}
+		}
+		// models tab in focus: cursor + choose
+		if a.focus && a.state == viewLoggedIn && a.tab == tabModels && len(a.models) > 0 {
+			switch m.String() {
+			case "up", "k":
+				if a.modelSel > 0 {
+					a.modelSel--
+				}
+				a.modelMsg = ""
+				return a, nil
+			case "down", "j":
+				if a.modelSel < len(a.models)-1 {
+					a.modelSel++
+				}
+				a.modelMsg = ""
+				return a, nil
+			case "enter":
+				// choose the highlighted model and persist the preference;
+				// the cursor indexes the price-sorted rows as rendered
+				sorted := make([]auth.Model, len(a.models))
+				copy(sorted, a.models)
+				sort.SliceStable(sorted, func(i, j int) bool {
+					return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
+						sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
+				})
+				if i := a.modelSel; i < len(sorted) {
+					a.chosen = sorted[i].Name
+					if a.settingsPath != "" {
+						_ = config.SaveSettings(a.settingsPath, config.Settings{Model: a.chosen})
+					}
+					a.modelMsg = "✓ model set to " + sorted[i].Name
+					return a, nil
+				}
 			}
 		}
 		switch m.String() {
@@ -694,6 +736,9 @@ func (a *App) viewSidebarLayout(inner int) string {
 		b.WriteString(DimStyle.Render(Tagline+" — ") + CodeStyle.Render("zettaw.ai") +
 			DimStyle.Render(" · v"+version.Version))
 		b.WriteString("\n")
+		// second header line: chosen model + proxy health
+		b.WriteString(a.headerMetaLine(inner))
+		b.WriteString("\n")
 	}
 	// panes section
 	b.WriteString(divider(inner))
@@ -707,6 +752,26 @@ func (a *App) viewSidebarLayout(inner int) string {
 	return Box.Render(b.String())
 }
 
+// headerMetaLine is the header's second line: proxy health on top (left),
+// chosen model below it.
+func (a *App) headerMetaLine(inner int) string {
+	var proxy string
+	switch {
+	case a.proxy == nil:
+		proxy = DimStyle.Render("proxy checking…")
+	case a.proxy.Up:
+		proxy = DimStyle.Render("proxy ") + SuccessStyle.Render("● up") +
+			DimStyle.Render(" "+a.proxy.Latency.Round(time.Millisecond).String())
+	default:
+		proxy = DimStyle.Render("proxy ") + ErrorStyle.Render("● unreachable")
+	}
+	var model string
+	if n := a.modelName(); n != "" {
+		model = DimStyle.Render("model: ") + CodeStyle.Render(n)
+	}
+	return proxy + "\n" + model
+}
+
 // paneMinRows is the smallest usable pane height.
 const paneMinRows = 8
 
@@ -714,8 +779,8 @@ const paneMinRows = 8
 func (a *App) paneHeight() int {
 	h := a.height - boxChromeV
 	if a.showHeading() {
-		h -= bannerRows + 2 + 1 // banner rows, blank line, tagline line… adjusted below
-		h++                     // tagline rides the same section as banner (2 lines total)
+		// banner(3) + blank + tagline + proxy line + model line + trailing newline
+		h -= bannerRows + 2 + 1 + 2
 	}
 	// dividers: rows for the section separators and footer line
 	h -= 4
@@ -982,24 +1047,37 @@ func (a *App) viewModels() string {
 	highest := sorted[0].Pricing.InputPrice + sorted[0].Pricing.OutputPrice
 
 	const (
-		colName = 24
-		colCtx  = 9
+		colName = 22 // reserve one col for the choice marker
+		colCtx  = 8
 	)
 	fmt.Fprintf(&b, "  %s│%s│%s\n",
-		DimStyle.Render(pad("model", colName+1)), DimStyle.Render(pad("context", colCtx+1)),
+		DimStyle.Render(pad("model", colName)), DimStyle.Render(pad("context", colCtx)),
 		DimStyle.Render("price / 1M tokens"))
-	b.WriteString("  " + DimStyle.Render(strings.Repeat("─", colName+1)) +
+	b.WriteString("  " + DimStyle.Render(strings.Repeat("─", colName)) +
 		DimStyle.Render("│") +
-		DimStyle.Render(strings.Repeat("─", colCtx+1)) +
+		DimStyle.Render(strings.Repeat("─", colCtx)) +
 		DimStyle.Render("│") + "\n")
-	for _, m := range sorted {
+	for i, m := range sorted {
 		total := m.Pricing.InputPrice + m.Pricing.OutputPrice
-		fmt.Fprintf(&b, "  %s│%s│%s %s\n",
-			CodeStyle.Render(pad(m.Name, colName+1)),
-			DimStyle.Render(pad(formatCtx(m.ContextWindow), colCtx+1)),
+		// default pick (no saved choice): the priciest row
+		isChosen := m.Name == a.chosen || (a.chosen == "" && i == 0)
+		marker := "○ "
+		if isChosen {
+			marker = SuccessStyle.Render("● ")
+		}
+		cursor := "  "
+		if i == a.modelSel {
+			cursor = "▸ "
+		}
+		fmt.Fprintf(&b, "  %s%s│%s│%s %s\n",
+			cursor, marker+CodeStyle.Render(pad(m.Name, colName-2)),
+			DimStyle.Render(pad(formatCtx(m.ContextWindow), colCtx)),
 			priceBar(total, highest), dollar(total))
 	}
-	b.WriteString("\n" + DimStyle.Render("in+out total, USD per 1M tokens · sorted priciest first"))
+	if a.modelMsg != "" {
+		b.WriteString("\n" + SuccessStyle.Render(a.modelMsg))
+	}
+	b.WriteString("\n" + DimStyle.Render("in+out total, USD per 1M tokens · sorted priciest first · enter to choose"))
 	return b.String()
 }
 
@@ -1011,6 +1089,35 @@ func pad(s string, n int) string {
 		return s
 	}
 	return s + strings.Repeat(" ", n-w)
+}
+
+// modelName returns the effective model: saved choice, else the priciest
+// catalog row once models are loaded, else empty.
+func (a *App) modelName() string {
+	if a.chosen != "" {
+		return a.chosen
+	}
+	if len(a.models) > 0 {
+		sorted := make([]auth.Model, len(a.models))
+		copy(sorted, a.models)
+		sort.SliceStable(sorted, func(i, j int) bool {
+			return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
+				sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
+		})
+		return sorted[0].Name
+	}
+	return ""
+}
+
+// maxTotalPrice is the highest in+out total in the catalog.
+func maxTotalPrice(ms []auth.Model) float64 {
+	mx := 0.0
+	for _, m := range ms {
+		if t := m.Pricing.InputPrice + m.Pricing.OutputPrice; t > mx {
+			mx = t
+		}
+	}
+	return mx
 }
 
 // dollar is a fixed-width price amount.
