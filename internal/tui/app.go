@@ -1063,10 +1063,6 @@ func (a *App) viewModels() string {
 	fmt.Fprintf(&b, "  %s│%s│%s\n",
 		DimStyle.Render(pad("model", colName)), DimStyle.Render(pad("context", colCtx)),
 		DimStyle.Render("price / 1M tokens"))
-	b.WriteString("  " + DimStyle.Render(strings.Repeat("─", colName)) +
-		DimStyle.Render("│") +
-		DimStyle.Render(strings.Repeat("─", colCtx)) +
-		DimStyle.Render("│") + "\n")
 	for i, m := range sorted {
 		total := m.Pricing.InputPrice + m.Pricing.OutputPrice
 		// default pick (no saved choice): the priciest row
