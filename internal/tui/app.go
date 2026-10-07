@@ -1046,10 +1046,20 @@ func (a *App) viewModels() string {
 	})
 	highest := sorted[0].Pricing.InputPrice + sorted[0].Pricing.OutputPrice
 
-	const (
-		colName = 22 // reserve one col for the choice marker
-		colCtx  = 8
-	)
+	// name column widens to the longest displayed name, clamped so names
+	// longer than maxName get truncated (keeps table columns aligned)
+	const colCtx = 8
+	maxName := len("model")
+	for _, m := range sorted {
+		if w := runewidth.StringWidth(m.Name); w > maxName {
+			// the cursor+marker sit before the name: 4 chars
+			maxName = w + 4
+		}
+	}
+	if maxName > 42 {
+		maxName = 42 // cap: longest practical name before the pane scrolls
+	}
+	colName := maxName
 	fmt.Fprintf(&b, "  %s│%s│%s\n",
 		DimStyle.Render(pad("model", colName)), DimStyle.Render(pad("context", colCtx)),
 		DimStyle.Render("price / 1M tokens"))
@@ -1069,8 +1079,13 @@ func (a *App) viewModels() string {
 		if i == a.modelSel {
 			cursor = "▸ "
 		}
+		// truncate over-long names to fit the column
+		name := m.Name
+		if w := runewidth.StringWidth(name); w > colName-4 {
+			name = runewidth.Truncate(name, colName-5, "…")
+		}
 		fmt.Fprintf(&b, "  %s%s│%s│%s %s\n",
-			cursor, marker+CodeStyle.Render(pad(m.Name, colName-2)),
+			cursor, marker+CodeStyle.Render(pad(name, colName-4)),
 			DimStyle.Render(pad(formatCtx(m.ContextWindow), colCtx)),
 			priceBar(total, highest), dollar(total))
 	}
