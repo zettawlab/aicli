@@ -1,5 +1,5 @@
 // keys.go manages the user's API keys through the Console API: list, create,
-// and revoke. Raw key material is returned only at creation.
+// and delete. Raw key material is returned only at creation.
 package auth
 
 import (
@@ -89,16 +89,18 @@ func (c *Client) CreateKey(ctx context.Context, in CreateKey) (*CreatedKey, erro
 	return &out, nil
 }
 
-// RevokeKey permanently revokes an API key by ID. Revoking is immediate and
-// idempotent on already-revoked keys.
-func (c *Client) RevokeKey(ctx context.Context, id string) error {
+// DeleteKey permanently deletes an API key by ID. Deletion is immediate and
+// permanent (spec: deleteApiKey): the key stops authenticating and vanishes
+// from the caller's lists — a later GET on the id returns 404. 404 on delete
+// is idempotent success.
+func (c *Client) DeleteKey(ctx context.Context, id string) error {
 	resp, err := c.sendJSON(ctx, http.MethodDelete, "/v1/keys/"+id, nil)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("auth: revoke key: %s", statusErr(resp))
+		return fmt.Errorf("auth: delete key: %s", statusErr(resp))
 	}
 	return nil
 }

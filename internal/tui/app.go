@@ -98,7 +98,7 @@ type keysState struct {
 	keys []auth.ApiKey
 	err  string
 
-	btn     int // 0 create, 1 revoke, 2+ = list row r-2
+	btn     int // 0 create, 1 delete, 2+ = list row r-2
 	lastKey int // most recent list row the cursor visited, -1 = none
 
 	// create form
@@ -110,8 +110,7 @@ type keysState struct {
 	created    *auth.CreatedKey
 	createBusy bool
 
-	revokeConfirm int // index of a key awaiting a second enter; -1 = none
-	revokeArmed   bool
+	deleteConfirm int // index of a key awaiting a second enter; -1 = none
 }
 
 // createExpiries are the choices offered at the expiry step.
@@ -145,7 +144,7 @@ type (
 	keyCreatedMsg struct {
 		created *auth.CreatedKey
 	}
-	keyRevokedMsg struct {
+	keyDeletedMsg struct {
 		id string
 	}
 )
@@ -212,15 +211,15 @@ func (a *App) createKeyCmd(name string, expiresAt time.Time) tea.Cmd {
 	}
 }
 
-// revokeKeyCmd revokes the key by ID in the background.
-func (a *App) revokeKeyCmd(id string) tea.Cmd {
+// deleteKeyCmd deletes the key by ID in the background.
+func (a *App) deleteKeyCmd(id string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
 		defer cancel()
-		if err := a.auth.RevokeKey(ctx, id); err != nil {
+		if err := a.auth.DeleteKey(ctx, id); err != nil {
 			return errMsg{err: err}
 		}
-		return keyRevokedMsg{id: id}
+		return keyDeletedMsg{id: id}
 	}
 }
 
@@ -385,7 +384,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case errMsg:
 		if a.state == viewLoggedIn && a.tab == tabKeys && a.keys != nil {
-			// surface fetch/create/revoke errors inside the keys tab
+			// surface fetch/create/delete errors inside the keys tab
 			a.keys.err = m.err.Error()
 			a.keys.createBusy = false
 			return a, nil
@@ -431,7 +430,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case keysLoadedMsg:
 		if a.keys == nil {
-			a.keys = &keysState{revokeConfirm: -1, lastKey: -1}
+			a.keys = &keysState{deleteConfirm: -1, lastKey: -1}
 		}
 		a.keys.keys = m.keys
 		a.keys.err = ""
@@ -450,9 +449,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, a.fetchKeysCmd()
 
-	case keyRevokedMsg:
+	case keyDeletedMsg:
 		if a.keys != nil {
-			a.keys.revokeConfirm = -1
+			a.keys.deleteConfirm = -1
 		}
 		return a, a.fetchKeysCmd()
 	}
@@ -553,7 +552,7 @@ func (a *App) onEnter() tea.Cmd {
 		if a.tab == tabKeys {
 			// entering the keys tab (re)loads the list
 			if a.keys == nil {
-				a.keys = &keysState{revokeConfirm: -1, lastKey: -1}
+				a.keys = &keysState{deleteConfirm: -1, lastKey: -1}
 			}
 			return a.fetchKeysCmd()
 		}
@@ -806,7 +805,7 @@ func (a *App) footerHint() string {
 		return ErrorStyle.Render("press q again to quit")
 	}
 	if a.state == viewLoggedIn && a.tab == tabKeys && a.focus {
-		return DimStyle.Render("↑ ↓ select · n create · enter revoke · r refresh · ← back to menu")
+		return DimStyle.Render("↑ ↓ select · n create · enter delete · r refresh · ← back to menu")
 	}
 	return DimStyle.Render("↑ ↓ move · → open · ← menu · q to quit")
 }

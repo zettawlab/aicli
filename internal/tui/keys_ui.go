@@ -1,6 +1,6 @@
-// keys_ui.go is the api keys tab: key list with [create] and [revoke]
+// keys_ui.go is the api keys tab: key list with [create] and [delete]
 // buttons, a stepped create flow (name → expiry selector → confirm →
-// one-time raw key), and a revoke confirmation.
+// one-time raw key), and a delete confirmation.
 package tui
 
 import (
@@ -57,34 +57,34 @@ func (a *App) keysKey(key string) (bool, tea.Cmd) {
 		return a.createFormKey(key)
 	}
 
-	// revoke confirmation: enter confirms, up/down move the target row,
+	// delete confirmation: enter confirms, up/down move the target row,
 	// anything else cancels
-	if ks.revokeConfirm >= 0 {
+	if ks.deleteConfirm >= 0 {
 		switch key {
 		case "enter":
-			idx := ks.revokeConfirm
-			ks.revokeConfirm = -1
+			idx := ks.deleteConfirm
+			ks.deleteConfirm = -1
 			if idx < len(ks.keys) {
-				return true, a.revokeKeyCmd(ks.keys[idx].ID)
+				return true, a.deleteKeyCmd(ks.keys[idx].ID)
 			}
 			return true, nil
 		case "up", "k":
-			if ks.revokeConfirm > 0 {
-				ks.revokeConfirm--
+			if ks.deleteConfirm > 0 {
+				ks.deleteConfirm--
 			}
 			return true, nil
 		case "down", "j":
-			if ks.revokeConfirm < len(ks.keys)-1 {
-				ks.revokeConfirm++
+			if ks.deleteConfirm < len(ks.keys)-1 {
+				ks.deleteConfirm++
 			}
 			return true, nil
 		}
-		ks.revokeConfirm = -1
+		ks.deleteConfirm = -1
 		return true, nil
 	}
 
 	// buttons bar and list share one vertical cursor: rows 0-1 are the
-	// create/revoke buttons, rows 2+ the key list (row r → key r-2).
+	// create/delete buttons, rows 2+ the key list (row r → key r-2).
 	// Row ids run 0..maxRow where maxRow = 1+len(keys).
 	maxRow := 1 + len(ks.keys)
 	if maxRow < 1 {
@@ -98,7 +98,6 @@ func (a *App) keysKey(key string) (bool, tea.Cmd) {
 			ks.btn = maxRow
 		}
 		ks.remember()
-		ks.revokeArmed = false
 		return true, nil
 	case "down", "j", "tab":
 		if ks.btn < maxRow {
@@ -107,15 +106,18 @@ func (a *App) keysKey(key string) (bool, tea.Cmd) {
 			ks.btn = 0
 		}
 		ks.remember()
-		ks.revokeArmed = false
 		return true, nil
 	case "left":
-		if ks.btn == 1 { // revoke ← create
+		// "left" navigates inside the keys tab only between the create and
+		// delete buttons (delete ← create); every other time it is "back to
+		// menu", which the root handler owns — report unhandled
+		if ks.btn == 1 {
 			ks.btn = 0
+			return true, nil
 		}
-		return true, nil
+		return false, nil
 	case "right":
-		if ks.btn == 0 && len(ks.keys) > 0 { // create → revoke
+		if ks.btn == 0 && len(ks.keys) > 0 { // create → delete
 			ks.btn = 1
 		}
 		return true, nil
@@ -135,7 +137,7 @@ func (ks *keysState) keyCursor() int {
 	return -1
 }
 
-// remember tracks the last list row the cursor visited; revoke at the row's
+// remember tracks the last list row the cursor visited; delete at the row's
 // position even after moving back up to the button bar.
 func (ks *keysState) remember() {
 	if i := ks.keyCursor(); i >= 0 {
@@ -144,7 +146,7 @@ func (ks *keysState) remember() {
 }
 
 // keysButtonEnter activates the focused button (enter on list rows arms the
-// revoke confirm).
+// delete confirm).
 func (a *App) keysButtonEnter() tea.Cmd {
 	ks := a.keys
 	switch {
@@ -157,21 +159,23 @@ func (a *App) keysButtonEnter() tea.Cmd {
 		ks.err = ""
 		ks.expiryIdx = 1 // default 30 days
 		return nil
-	case ks.btn == 1: // [revoke]: aims at the last highlighted list row
+	case ks.btn == 1: // [delete]: aims at the last highlighted list row
 		idx := ks.lastKey
 		if idx < 0 || idx >= len(ks.keys) {
 			ks.err = "select a key row first (↓)"
 			return nil
 		}
-		if k := ks.keys[idx]; k.Status == auth.KeyActive {
-			ks.revokeConfirm = idx
+		ks.deleteConfirm = idx
+		ks.err = ""
+		return nil
+	default:
+		// enter on a key row: arm the delete confirm on that row
+		if idx := ks.keyCursor(); idx >= 0 && idx < len(ks.keys) {
+			ks.deleteConfirm = idx
 			ks.err = ""
-		} else {
-			ks.err = "key already " + string(k.Status)
 		}
 		return nil
 	}
-	return nil
 }
 
 // createFormKey handles keys while the create form is open.
@@ -252,7 +256,7 @@ func (a *App) keysEnter() tea.Cmd {
 // viewKeys renders the api keys tab: buttons row, key table, hints.
 func (a *App) viewKeys() string {
 	if a.keys == nil {
-		a.keys = &keysState{revokeConfirm: -1, lastKey: -1}
+		a.keys = &keysState{deleteConfirm: -1, lastKey: -1}
 		return DimStyle.Render("loading…")
 	}
 	if a.keys.creating {
@@ -269,14 +273,14 @@ func (a *App) viewKeys() string {
 
 	// buttons row
 	createBtn := ButtonIdle.Render("[create]")
-	revokeBtn := ButtonIdle.Render("[revoke]")
+	deleteBtn := ButtonIdle.Render("[delete]")
 	switch ks.btn {
 	case 0:
 		createBtn = ButtonFocused.Render("c create")
 	case 1:
-		revokeBtn = ButtonFocused.Render("r revoke")
+		deleteBtn = ButtonFocused.Render("d delete")
 	}
-	b.WriteString("  " + createBtn + "  " + revokeBtn + "\n\n")
+	b.WriteString("  " + createBtn + "  " + deleteBtn + "\n\n")
 
 	if len(ks.keys) == 0 {
 		b.WriteString(DimStyle.Render("no api keys yet — pick [create]"))
@@ -288,8 +292,8 @@ func (a *App) viewKeys() string {
 		DimStyle.Render(pad("name", 20)), DimStyle.Render(pad("prefix", 14)),
 		DimStyle.Render(pad("status", 9)), DimStyle.Render("expires"))
 	for i, k := range ks.keys {
-		if i == ks.revokeConfirm {
-			b.WriteString(ErrorStyle.Render(fmt.Sprintf("  %-20s %-14s %s    ← enter again revokes · anything cancels",
+		if i == ks.deleteConfirm {
+			b.WriteString(ErrorStyle.Render(fmt.Sprintf("  %-20s %-14s %s    ← enter again deletes · anything cancels",
 				k.Name, k.KeyPrefix, keyStatusText(k).render())) + "\n")
 			continue
 		}
@@ -302,8 +306,8 @@ func (a *App) viewKeys() string {
 			padStyled(CodeStyle.Render(k.KeyPrefix), 14)+" "+
 				padStyled(keyStatusText(k).render(), 9)+" "+k.ExpiresAt.Format("2006-01-02"))
 	}
-	b.WriteString("\n" + DimStyle.Render("↑↓ move · create enters form · revoke asks twice · r refresh") +
-		DimStyle.Render(" · raw key shown once"))
+	b.WriteString("\n" + DimStyle.Render("↑↓ move · create enters form · delete asks twice · r refresh") +
+		DimStyle.Render(" · deleted gone permanently · raw key shown once"))
 	return b.String()
 }
 
