@@ -5,7 +5,7 @@ CLI for [zettaw.ai](https://zettaw.ai) — the ai credit layer for your coding a
 ## what it does
 
 - **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once
-- **usage** — credit spend for the billing period, plan details, per-model breakdown
+- **usage** — credit balance, plan details, and the plan's rolling/weekly/monthly usage windows
 - **models** — model catalog with input/output prices
 - **launch claude** — starts the Claude Code CLI with your zettaw credentials already configured
 - **logout** — clears the stored session

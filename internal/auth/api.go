@@ -1,4 +1,5 @@
-// api.go fetches account data from the Console API: plan, usage, models.
+// api.go fetches account data from the Console API: usage windows, credit
+// balance, and models.
 package auth
 
 import (
@@ -11,27 +12,132 @@ import (
 	"time"
 )
 
-// Plan is the user's current subscription plan.
-type Plan struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	CreditLimit float64   `json:"credit_limit"`
-	RenewsAt    time.Time `json:"renews_at,omitzero"`
+// PlanReference identifies the subscription plan in usage snapshots.
+type PlanReference struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
-// Usage is credit consumption for the current billing period.
+// UsageWindow is spend against one plan budget window: rolling (4–5h,
+// activity-anchored), weekly (Mon 00:00 UTC), or monthly (billing period).
+type UsageWindow struct {
+	Kind      string    `json:"kind"`
+	Limit     float64   `json:"limit"`
+	Currency  string    `json:"currency"`
+	Used      float64   `json:"used"`
+	Remaining float64   `json:"remaining"`
+	StartsAt  time.Time `json:"starts_at,omitzero"`
+	ResetsAt  time.Time `json:"resets_at,omitzero"`
+}
+
+// Concurrency is in-flight request usage; Limit nil = platform default.
+type Concurrency struct {
+	Current int  `json:"current"`
+	Limit   *int `json:"limit"`
+}
+
+// UsageLimits are the caller's effective entitlement limits. AllowedModels
+// nil means every active catalog model.
+type UsageLimits struct {
+	ConcurrentRequests *int     `json:"concurrent_requests"`
+	AllowedModels      []string `json:"allowed_models"`
+}
+
+// Usage is the GET /v1/usage snapshot: the subscription plan (nil for
+// pay-as-you-go credit users), its usage windows (subscribers get exactly
+// rolling, weekly, monthly in that order), and billing-period spend.
 type Usage struct {
-	Credits     float64        `json:"credits"`
-	PeriodStart *time.Time     `json:"period_start,omitzero"`
-	PeriodEnd   *time.Time     `json:"period_end,omitzero"`
-	ByModel     []UsageByModel `json:"by_model"`
+	Plan        *PlanReference `json:"plan"`
+	Windows     []UsageWindow  `json:"usage_windows"`
+	Concurrency *Concurrency   `json:"concurrency"`
+	Limits      *UsageLimits   `json:"limits"`
+	TotalSpend  *float64       `json:"total_spend_current_month"`
+	AsOf        time.Time      `json:"as_of,omitzero"`
 }
 
-// UsageByModel breaks credits down per model.
-type UsageByModel struct {
-	Model   string  `json:"model"`
-	Credits float64 `json:"credits"`
+// Window returns the usage window of the given kind ("rolling", "weekly",
+// "monthly"), or nil when absent.
+func (u *Usage) Window(kind string) *UsageWindow {
+	for i := range u.Windows {
+		if u.Windows[i].Kind == kind {
+			return &u.Windows[i]
+		}
+	}
+	return nil
+}
+
+// Credit is the credit state from GET /v1/credit: one-time grants minus
+// credit-tagged spend, the optional self-set monthly spend limit, and the
+// spillover opt-in (plan windows exhausted → spend from balance instead of
+// being refused).
+type Credit struct {
+	Balance      float64  `json:"balance"`
+	Currency     string   `json:"currency"`
+	MonthlyLimit *float64 `json:"monthly_limit"`
+	ExtraUsage   bool     `json:"extra_usage"`
+}
+
+// FetchUsage returns the current usage snapshot for the logged-in user.
+func (c *Client) FetchUsage(ctx context.Context) (*Usage, error) {
+	var usage Usage
+	if err := c.getJSON(ctx, "/v1/usage", &usage); err != nil {
+		return nil, fmt.Errorf("auth: usage: %w", err)
+	}
+	return &usage, nil
+}
+
+// FetchCredit returns the credit balance and credit settings.
+func (c *Client) FetchCredit(ctx context.Context) (*Credit, error) {
+	var credit Credit
+	if err := c.getJSON(ctx, "/v1/credit", &credit); err != nil {
+		return nil, fmt.Errorf("auth: credit: %w", err)
+	}
+	return &credit, nil
+}
+
+// CreditUpdate is the PATCH /v1/credit body. Zero values leave a field
+// unchanged; ClearLimit sends an explicit null, removing the limit.
+type CreditUpdate struct {
+	MonthlyLimit *float64
+	ClearLimit   bool
+	ExtraUsage   *bool
+}
+
+// UpdateCreditSettings patches the self-set monthly spend limit and/or the
+// spillover opt-in. The server requires at least one field.
+func (c *Client) UpdateCreditSettings(ctx context.Context, in CreditUpdate) (*Credit, error) {
+	if in.MonthlyLimit == nil && !in.ClearLimit && in.ExtraUsage == nil {
+		return nil, fmt.Errorf("auth: credit settings: nothing to update")
+	}
+	// RawMessage so "leave unchanged" omits the key while ClearLimit sends
+	// an explicit null (the spec treats null as clear)
+	body := struct {
+		MonthlyLimit json.RawMessage `json:"monthly_limit,omitempty"`
+		ExtraUsage   *bool           `json:"extra_usage,omitempty"`
+	}{ExtraUsage: in.ExtraUsage}
+	if in.MonthlyLimit != nil {
+		b, err := json.Marshal(*in.MonthlyLimit)
+		if err != nil {
+			return nil, err
+		}
+		body.MonthlyLimit = b
+	} else if in.ClearLimit {
+		body.MonthlyLimit = json.RawMessage("null")
+	}
+	resp, err := c.sendJSON(ctx, http.MethodPatch, "/v1/credit", body)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("auth: credit settings: %s", statusErr(resp))
+	}
+	var out Credit
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // Model is a model offered through zettaw with its pricing.
@@ -44,24 +150,6 @@ type Model struct {
 		InputPrice  float64 `json:"input_price_per_1m_tokens"`
 		OutputPrice float64 `json:"output_price_per_1m_tokens"`
 	} `json:"pricing"`
-}
-
-// FetchPlan returns the current plan for the logged-in user.
-func (c *Client) FetchPlan(ctx context.Context) (*Plan, error) {
-	var plan Plan
-	if err := c.getJSON(ctx, "/v1/me/plan", &plan); err != nil {
-		return nil, fmt.Errorf("auth: plan: %w", err)
-	}
-	return &plan, nil
-}
-
-// FetchUsage returns credit usage for the current billing period.
-func (c *Client) FetchUsage(ctx context.Context) (*Usage, error) {
-	var usage Usage
-	if err := c.getJSON(ctx, "/v1/me/usage", &usage); err != nil {
-		return nil, fmt.Errorf("auth: usage: %w", err)
-	}
-	return &usage, nil
 }
 
 // FetchModels returns the model catalog with prices via the console API

@@ -30,8 +30,8 @@ type App struct {
 	err          string
 	login        *loginState
 	user         *auth.UserInfo
-	plan         *auth.Plan
 	usage        *auth.Usage
+	credit       *auth.Credit
 	models       []auth.Model
 	modelSel     int    // highlighted model row in the models table
 	chosen       string // selected model name (persisted preference)
@@ -131,8 +131,8 @@ type (
 	}
 	usageLoadedMsg struct {
 		user   *auth.UserInfo
-		plan   *auth.Plan
 		usage  *auth.Usage
+		credit *auth.Credit
 		models []auth.Model
 	}
 	proxyCheckedMsg struct {
@@ -410,8 +410,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.user != nil {
 			a.user = m.user
 		}
-		a.plan = m.plan
 		a.usage = m.usage
+		a.credit = m.credit
 		a.models = m.models
 		return a, nil
 
@@ -531,8 +531,8 @@ func (a *App) onEnter() tea.Cmd {
 					a.err = err.Error()
 				}
 				a.user = nil
-				a.plan = nil
 				a.usage = nil
+				a.credit = nil
 				a.models = nil
 				a.keys = nil
 				a.state = viewLoggedOut
@@ -585,17 +585,18 @@ func (a *App) Login() tea.Cmd {
 	}
 }
 
-// fetchUsageCmd loads profile, plan, usage, and model pricing in one
-// background call; partial failures degrade to whatever is present.
+// fetchUsageCmd loads profile, usage windows, credit balance, and model
+// pricing in one background call; partial failures degrade to whatever is
+// present.
 func (a *App) fetchUsageCmd() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
 		defer cancel()
 		ui, _ := a.auth.UserInfo(ctx)
-		plan, _ := a.auth.FetchPlan(ctx)
 		usage, _ := a.auth.FetchUsage(ctx)
+		credit, _ := a.auth.FetchCredit(ctx)
 		models, _ := a.auth.FetchModels(ctx)
-		return usageLoadedMsg{user: ui, plan: plan, usage: usage, models: models}
+		return usageLoadedMsg{user: ui, usage: usage, credit: credit, models: models}
 	}
 }
 
@@ -690,9 +691,9 @@ func (a *App) View() string {
 			b.WriteString(DimStyle.Render(" · "))
 			b.WriteString(DimStyle.Render(a.user.Email))
 		}
-		if a.plan != nil {
+		if name := a.planName(); name != "" {
 			b.WriteString(DimStyle.Render(" · plan "))
-			b.WriteString(CodeStyle.Render(a.plan.Name))
+			b.WriteString(CodeStyle.Render(name))
 		}
 		b.WriteString("\n")
 	}
@@ -999,33 +1000,62 @@ func (a *App) userFullName() string {
 	return a.userName()
 }
 
+// planName returns the subscription plan name from the usage snapshot, or
+// "" when the user has no plan (pay-as-you-go credit).
+func (a *App) planName() string {
+	if a.usage != nil && a.usage.Plan != nil {
+		return a.usage.Plan.Name
+	}
+	return ""
+}
+
 func (a *App) viewUsage() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render("usage"))
 	b.WriteString("\n")
-	if a.usage != nil || a.plan != nil {
-		if a.plan != nil {
-			b.WriteString("  plan           " + CodeStyle.Render(a.plan.Name) + "\n")
-			if a.plan.CreditLimit > 0 {
-				b.WriteString("  credits        " + CodeStyle.Render(formatCredits(a.usage)) +
-					DimStyle.Render(" / ") + formatNum(a.plan.CreditLimit) + "\n")
-			}
-			if !a.plan.RenewsAt.IsZero() {
-				b.WriteString("  renews         " + DimStyle.Render(a.plan.RenewsAt.Format("Jan 2, 2006")) + "\n")
-			}
-		}
-		if a.usage != nil && a.usage.PeriodStart != nil && a.usage.PeriodEnd != nil {
-			b.WriteString("  period         " + DimStyle.Render(
-				a.usage.PeriodStart.Format("Jan 2")+" – "+a.usage.PeriodEnd.Format("Jan 2, 2006")) + "\n")
-		}
-		if a.usage != nil && len(a.usage.ByModel) > 0 {
-			b.WriteString("\n  " + TitleStyle.Render("by model") + "\n")
-			for _, m := range a.usage.ByModel {
-				fmt.Fprintf(&b, "  %-22s %s\n", m.Model, formatNum(m.Credits))
-			}
-		}
-	} else {
+	if a.usage == nil && a.credit == nil {
 		b.WriteString(DimStyle.Render("loading…"))
+		return b.String()
+	}
+
+	// entitlement: subscription plan, or pay-as-you-go credit
+	if name := a.planName(); name != "" {
+		b.WriteString("  plan           " + CodeStyle.Render(name) + "\n")
+	} else {
+		b.WriteString("  plan           " + DimStyle.Render("none — paying with credit") + "\n")
+	}
+
+	// credit: balance, self-set monthly limit, spillover opt-in
+	if c := a.credit; c != nil {
+		b.WriteString("  credit         " + CodeStyle.Render(money(c.Balance, c.Currency)))
+		if c.MonthlyLimit != nil {
+			b.WriteString(DimStyle.Render("  self-limit " + money(*c.MonthlyLimit, c.Currency) + "/mo"))
+		}
+		if c.ExtraUsage {
+			b.WriteString(DimStyle.Render("  spillover on"))
+		}
+		b.WriteString("\n")
+	}
+	if a.usage != nil && a.usage.TotalSpend != nil {
+		b.WriteString("  spent          " +
+			DimStyle.Render(money(*a.usage.TotalSpend, "USD")+" this period") + "\n")
+	}
+
+	// plan usage windows: rolling, weekly, monthly (credit users usually
+	// have none — their spend draws down the credit balance)
+	if a.usage != nil && len(a.usage.Windows) > 0 {
+		b.WriteString("\n  " + TitleStyle.Render("usage windows") + "\n")
+		for _, w := range a.usage.Windows {
+			line := fmt.Sprintf("  %-9s %s  %s / %s",
+				w.Kind, priceBar(w.Used, w.Limit),
+				money(w.Used, w.Currency), money(w.Limit, w.Currency))
+			if !w.ResetsAt.IsZero() {
+				line += DimStyle.Render("  resets " + formatReset(w.Kind, w.ResetsAt))
+			}
+			b.WriteString(line + "\n")
+		}
+	} else if a.usage != nil && a.usage.Plan == nil {
+		b.WriteString("\n" + DimStyle.Render("no plan windows — spend draws down the credit balance"))
 	}
 	return b.String()
 }
@@ -1246,12 +1276,23 @@ func (a *App) viewQuit() string {
 	return b.String()
 }
 
-// formatCredits renders credits used; nil usage shows zero.
-func formatCredits(u *auth.Usage) string {
-	if u == nil {
-		return "0"
+// money formats an amount with a $ sign; non-USD currencies get a code
+// suffix.
+func money(n float64, currency string) string {
+	s := "$" + formatNum(n)
+	if currency != "" && currency != "USD" {
+		s += " " + currency
 	}
-	return formatNum(u.Credits)
+	return s
+}
+
+// formatReset renders a window reset instant: rolling windows are intra-day
+// so they show a clock time, calendar windows just the date.
+func formatReset(kind string, t time.Time) string {
+	if kind == "rolling" {
+		return t.Format("Jan 2 15:04")
+	}
+	return t.Format("Jan 2")
 }
 
 // formatNum trims trailing zeros from a credit amount.

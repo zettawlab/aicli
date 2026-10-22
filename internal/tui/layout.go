@@ -61,8 +61,10 @@ func (a *App) viewSidebar() string {
 	if a.state == viewLoggedIn {
 		if u := a.user; u != nil && a.userFullName() != "" {
 			b.WriteString("\n  " + DimStyle.Render(a.userFullName()) + "\n")
-			if a.plan != nil {
-				b.WriteString("  " + DimStyle.Render("plan "+CodeStyle.Render(a.plan.Name)) + "\n")
+			if name := a.planName(); name != "" {
+				b.WriteString("  " + DimStyle.Render("plan "+CodeStyle.Render(name)) + "\n")
+			} else if a.credit != nil {
+				b.WriteString("  " + DimStyle.Render("credit "+CodeStyle.Render(money(a.credit.Balance, a.credit.Currency))) + "\n")
 			}
 		}
 	} else if a.state == viewPolling {
