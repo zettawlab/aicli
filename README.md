@@ -4,11 +4,12 @@ CLI for [zettaw.ai](https://zettaw.ai) — the ai credit layer for your coding a
 
 ## what it does
 
-- **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once
+- **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once. Login also creates this device's API key (`cli@<hostname>#<deviceid>`, 90-day expiry, rotated automatically), stored with the tokens
 - **usage** — credit balance, plan details, and the plan's rolling/weekly/monthly usage windows
 - **models** — model catalog with input/output prices
-- **launch claude** — starts the Claude Code CLI with your zettaw credentials already configured
-- **logout** — clears the stored session
+- **api key** — shows this device's key (masked, `s` to reveal), its status, last use, and expiry
+- **launch claude** — starts the Claude Code CLI against the zettaw proxy using this device's key
+- **logout** — deletes this device's key and clears the stored session
 
 Single-box TUI (Bubble Tea): banner up top, vertical option list, content below. Keys: `tab`/`↑↓` move · `enter` choose · `q` twice (or `ctrl+c`) quit.
 

@@ -11,7 +11,7 @@ import (
 
 // Settings holds user preferences persisted between runs.
 type Settings struct {
-	// Model is the chosen model name; empty means "default" (the most
+	// Model is the chosen model id (as passed to the proxy); empty means "default" (the most
 	// powerful model in the catalog).
 	Model string `json:"model,omitempty"`
 }

@@ -29,6 +29,8 @@ type TokenSet struct {
 	IDToken      string    `json:"id_token,omitempty"`
 	TokenType    string    `json:"token_type,omitempty"`
 	Expiry       time.Time `json:"expiry,omitzero"`
+	// DeviceKey is this machine's API key, created after login.
+	DeviceKey *DeviceKey `json:"device_key,omitempty"`
 }
 
 // Expired reports whether the access token needs a refresh (or full login).
@@ -171,6 +173,10 @@ func (c *Client) PollLogin(ctx context.Context, dev *DeviceAuthResponse) (*Token
 			tok = raw.TokenSet
 			tok.Expiry = time.Now().Add(time.Duration(raw.ExpiresIn) * time.Second)
 			c.mu.Lock()
+			// a re-login keeps the device key; EnsureDeviceKey validates it
+			if c.toks != nil {
+				tok.DeviceKey = c.toks.DeviceKey
+			}
 			c.toks = &tok
 			c.mu.Unlock()
 			if err := c.Save(); err != nil {

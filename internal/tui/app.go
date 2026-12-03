@@ -92,30 +92,6 @@ type spinnerState struct {
 	frame int
 }
 
-// keysState is the api-keys tab: loaded keys, button cursor, the highlighted
-// list row, the expiry option cursor, and the create form/confirmation UI.
-type keysState struct {
-	keys []auth.ApiKey
-	err  string
-
-	btn     int // 0 create, 1 delete, 2+ = list row r-2
-	lastKey int // most recent list row the cursor visited, -1 = none
-
-	// create form
-	creating   bool
-	step       int // stepName/1/2; 3 = done, showing raw key
-	input      string
-	keyName    string
-	expiryIdx  int // focused expiry option
-	created    *auth.CreatedKey
-	createBusy bool
-
-	deleteConfirm int // index of a key awaiting a second enter; -1 = none
-}
-
-// createExpiries are the choices offered at the expiry step.
-var createExpiries = []string{"7", "30", "90", "365"}
-
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // Msg types for async auth work.
@@ -138,14 +114,8 @@ type (
 	proxyCheckedMsg struct {
 		status auth.ProxyStatus
 	}
-	keysLoadedMsg struct {
-		keys []auth.ApiKey
-	}
-	keyCreatedMsg struct {
-		created *auth.CreatedKey
-	}
-	keyDeletedMsg struct {
-		id string
+	logoutDoneMsg struct {
+		err error
 	}
 )
 
@@ -183,44 +153,6 @@ func (a *App) Init() tea.Cmd {
 		cmds = append(cmds, a.fetchUsageCmd())
 	}
 	return tea.Batch(cmds...)
-}
-
-// fetchKeysCmd loads the user's API keys in the background.
-func (a *App) fetchKeysCmd() tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
-		defer cancel()
-		keys, err := a.auth.FetchKeys(ctx)
-		if err != nil {
-			return errMsg{err: err}
-		}
-		return keysLoadedMsg{keys: keys}
-	}
-}
-
-// createKeyCmd submits the create form in the background.
-func (a *App) createKeyCmd(name string, expiresAt time.Time) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
-		defer cancel()
-		created, err := a.auth.CreateKey(ctx, auth.CreateKey{Name: name, ExpiresAt: expiresAt})
-		if err != nil {
-			return errMsg{err: err}
-		}
-		return keyCreatedMsg{created: created}
-	}
-}
-
-// deleteKeyCmd deletes the key by ID in the background.
-func (a *App) deleteKeyCmd(id string) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
-		defer cancel()
-		if err := a.auth.DeleteKey(ctx, id); err != nil {
-			return errMsg{err: err}
-		}
-		return keyDeletedMsg{id: id}
-	}
 }
 
 // proxyCheckInterval is how often the proxy status is refreshed.
@@ -292,7 +224,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
 				})
 				if i := a.modelSel; i < len(sorted) {
-					a.chosen = sorted[i].Name
+					a.chosen = sorted[i].ID
 					if a.settingsPath != "" {
 						_ = config.SaveSettings(a.settingsPath, config.Settings{Model: a.chosen})
 					}
@@ -384,9 +316,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case errMsg:
 		if a.state == viewLoggedIn && a.tab == tabKeys && a.keys != nil {
-			// surface fetch/create/delete errors inside the keys tab
+			// surface errors inside the api key tab
 			a.keys.err = m.err.Error()
-			a.keys.createBusy = false
 			return a, nil
 		}
 		a.err = m.err.Error()
@@ -413,6 +344,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.usage = m.usage
 		a.credit = m.credit
 		a.models = m.models
+		a.migrateChosen()
 		return a, nil
 
 	case quitArmExpiredMsg:
@@ -428,32 +360,34 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case proxyRecheckMsg:
 		return a, a.checkProxyCmd()
 
-	case keysLoadedMsg:
+	case apiKeyLoadedMsg:
 		if a.keys == nil {
-			a.keys = &keysState{deleteConfirm: -1, lastKey: -1}
+			a.keys = &keysState{}
 		}
-		a.keys.keys = m.keys
+		a.keys.loading = false
+		a.keys.device = m.device
+		a.keys.info = m.info
 		a.keys.err = ""
-		// keep the cursor inside the shrunken list
-		maxRow := 1 + len(m.keys)
-		if a.keys.btn > maxRow {
-			a.keys.btn = maxRow
+		if m.err != nil {
+			a.keys.err = m.err.Error()
 		}
 		return a, nil
 
-	case keyCreatedMsg:
-		if a.keys != nil {
-			a.keys.createBusy = false
-			a.keys.created = m.created
-			a.keys.step = 3 // show the one-time raw key
+	case logoutDoneMsg:
+		a.user = nil
+		a.usage = nil
+		a.credit = nil
+		a.models = nil
+		a.keys = nil
+		a.state = viewLoggedOut
+		a.logoutConfirm = false
+		a.sel = tabLogin
+		a.tab = tabLogin
+		a.err = ""
+		if m.err != nil {
+			a.err = m.err.Error()
 		}
-		return a, a.fetchKeysCmd()
-
-	case keyDeletedMsg:
-		if a.keys != nil {
-			a.keys.deleteConfirm = -1
-		}
-		return a, a.fetchKeysCmd()
+		return a, nil
 	}
 	return a, nil
 }
@@ -526,20 +460,9 @@ func (a *App) onEnter() tea.Cmd {
 		}
 		if a.sel == tabLogout {
 			if a.tab == tabLogout && a.logoutConfirm {
-				// confirmed: wipe the session
-				if err := a.auth.Logout(); err != nil {
-					a.err = err.Error()
-				}
-				a.user = nil
-				a.usage = nil
-				a.credit = nil
-				a.models = nil
-				a.keys = nil
-				a.state = viewLoggedOut
+				// confirmed: revoke this device's key, then wipe the session
 				a.logoutConfirm = false
-				a.sel = tabLogin
-				a.tab = tabLogin
-				return nil
+				return a.logoutCmd()
 			}
 			// first enter on logout asks for confirmation
 			a.tab = tabLogout
@@ -550,11 +473,12 @@ func (a *App) onEnter() tea.Cmd {
 		a.tab = a.sel
 		a.focus = true // enter opens a tab: focus moves to the content pane
 		if a.tab == tabKeys {
-			// entering the keys tab (re)loads the list
+			// entering the api key tab ensures and loads this device's key
 			if a.keys == nil {
-				a.keys = &keysState{deleteConfirm: -1, lastKey: -1}
+				a.keys = &keysState{}
 			}
-			return a.fetchKeysCmd()
+			a.keys.loading = true
+			return a.loadAPIKeyCmd()
 		}
 		if a.tab == tabLaunch {
 			// Launching claude hands the terminal to another TUI: quit, main
@@ -584,6 +508,20 @@ func (a *App) Login() tea.Cmd {
 		return loginStartedMsg{dev: dev}
 	}
 }
+
+// logoutCmd deletes this device's API key on the server (best-effort: an
+// unreachable server still logs out locally), then clears local credentials.
+func (a *App) logoutCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), logoutTimeout)
+		defer cancel()
+		_ = a.auth.RevokeDeviceKey(ctx)
+		return logoutDoneMsg{err: a.auth.Logout()}
+	}
+}
+
+// logoutTimeout bounds the server-side key revocation at logout.
+const logoutTimeout = 5 * time.Second
 
 // fetchUsageCmd loads profile, usage windows, credit balance, and model
 // pricing in one background call; partial failures degrade to whatever is
@@ -624,6 +562,15 @@ func (a *App) pollCmd(dev *auth.DeviceAuthResponse) tea.Cmd {
 		toks, err := a.auth.PollLogin(ctx, dev)
 		if err != nil {
 			return errMsg{err: err}
+		}
+		// every logged-in device holds exactly one API key: create (or
+		// replace) it now so agents can launch right away. Without it the
+		// CLI is half set up, so the login fails and the tokens are dropped.
+		keyCtx, keyCancel := context.WithTimeout(context.Background(), dashboardTimeout)
+		defer keyCancel()
+		if _, err := a.auth.EnsureDeviceKey(keyCtx); err != nil {
+			_ = a.auth.Logout()
+			return errMsg{err: fmt.Errorf("could not set up this device's API key: %w", err)}
 		}
 		// fetch profile with the fresh token
 		uiCtx, uiCancel := context.WithTimeout(context.Background(), userInfoTimeout)
@@ -673,7 +620,7 @@ func (a *App) View() string {
 	b.WriteString("\n")
 	// proxy availability line
 	b.WriteString(DimStyle.Render("proxy "))
-	b.WriteString(LinkStyle.Render("ai.zettaw.com"))
+	b.WriteString(LinkStyle.Render(strings.TrimPrefix(a.auth.ProxyURL(), "https://")))
 	switch {
 	case a.proxy == nil:
 		b.WriteString(DimStyle.Render(" · checking…"))
@@ -806,7 +753,7 @@ func (a *App) footerHint() string {
 		return ErrorStyle.Render("press q again to quit")
 	}
 	if a.state == viewLoggedIn && a.tab == tabKeys && a.focus {
-		return DimStyle.Render("↑ ↓ select · n create · enter delete · r refresh · ← back to menu")
+		return DimStyle.Render("s show/hide key · r refresh · ← back to menu")
 	}
 	return DimStyle.Render("↑ ↓ move · → open · ← menu · q to quit")
 }
@@ -1036,19 +983,17 @@ func (a *App) viewUsage() string {
 		}
 		b.WriteString("\n")
 	}
-	if a.usage != nil && a.usage.TotalSpend != nil {
-		b.WriteString("  spent          " +
-			DimStyle.Render(money(*a.usage.TotalSpend, "USD")+" this period") + "\n")
-	}
 
 	// plan usage windows: rolling, weekly, monthly (credit users usually
 	// have none — their spend draws down the credit balance)
 	if a.usage != nil && len(a.usage.Windows) > 0 {
 		b.WriteString("\n  " + TitleStyle.Render("usage windows") + "\n")
 		for _, w := range a.usage.Windows {
-			line := fmt.Sprintf("  %-9s %s  %s / %s",
-				w.Kind, priceBar(w.Used, w.Limit),
-				money(w.Used, w.Currency), money(w.Limit, w.Currency))
+			// subscribers get used_pct only; credit users also get money
+			line := fmt.Sprintf("  %-9s %s  %5.1f%%", w.Kind, priceBar(w.UsedPct, 100), w.UsedPct)
+			if w.Used != nil && w.Limit != nil {
+				line += "  " + money(*w.Used, w.Currency) + " / " + money(*w.Limit, w.Currency)
+			}
 			if !w.ResetsAt.IsZero() {
 				line += DimStyle.Render("  resets " + formatReset(w.Kind, w.ResetsAt))
 			}
@@ -1100,7 +1045,7 @@ func (a *App) viewModels() string {
 	for i, m := range sorted {
 		total := m.Pricing.InputPrice + m.Pricing.OutputPrice
 		// default pick (no saved choice): the priciest row
-		isChosen := m.Name == a.chosen || (a.chosen == "" && i == 0)
+		isChosen := m.ID == a.chosen || (a.chosen == "" && i == 0)
 		marker := "○ "
 		if isChosen {
 			marker = SuccessStyle.Render("● ")
@@ -1167,6 +1112,28 @@ func padStyled(s string, n int) string {
 	return s + strings.Repeat(" ", n-w)
 }
 
+// migrateChosen rewrites a saved choice stored as a display name (older
+// CLI versions) to the model id the proxy expects, and persists it.
+func (a *App) migrateChosen() {
+	if a.chosen == "" {
+		return
+	}
+	for _, m := range a.models {
+		if m.ID == a.chosen {
+			return
+		}
+	}
+	for _, m := range a.models {
+		if m.Name == a.chosen && m.ID != "" {
+			a.chosen = m.ID
+			if a.settingsPath != "" {
+				_ = config.SaveSettings(a.settingsPath, config.Settings{Model: a.chosen})
+			}
+			return
+		}
+	}
+}
+
 // modelName returns the effective model: saved choice, else the priciest
 // catalog row once models are loaded, else empty.
 func (a *App) modelName() string {
@@ -1180,7 +1147,7 @@ func (a *App) modelName() string {
 			return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
 				sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
 		})
-		return sorted[0].Name
+		return sorted[0].ID
 	}
 	return ""
 }

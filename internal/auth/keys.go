@@ -5,9 +5,11 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -31,7 +33,6 @@ type ApiKey struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`
 	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // ApiKeyList is the paginated result of listing keys.
@@ -46,6 +47,31 @@ type Pagination struct {
 	Size  int `json:"size"`
 	Total int `json:"total"`
 	Pages int `json:"pages"`
+}
+
+// ErrKeyNotFound is returned by GetKey when the key does not exist (or is
+// owned by another user).
+var ErrKeyNotFound = errors.New("auth: key not found")
+
+// GetKey fetches one of the caller's keys by ID.
+func (c *Client) GetKey(ctx context.Context, id string) (*ApiKey, error) {
+	resp, err := c.sendJSON(ctx, http.MethodGet, "/v1/keys/"+url.PathEscape(id), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return nil, ErrKeyNotFound
+	default:
+		return nil, fmt.Errorf("auth: get key: %s", statusErr(resp))
+	}
+	var k ApiKey
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&k); err != nil {
+		return nil, err
+	}
+	return &k, nil
 }
 
 // FetchKeys lists the logged-in user's API keys, newest first.
@@ -94,7 +120,7 @@ func (c *Client) CreateKey(ctx context.Context, in CreateKey) (*CreatedKey, erro
 // from the caller's lists — a later GET on the id returns 404. 404 on delete
 // is idempotent success.
 func (c *Client) DeleteKey(ctx context.Context, id string) error {
-	resp, err := c.sendJSON(ctx, http.MethodDelete, "/v1/keys/"+id, nil)
+	resp, err := c.sendJSON(ctx, http.MethodDelete, "/v1/keys/"+url.PathEscape(id), nil)
 	if err != nil {
 		return err
 	}

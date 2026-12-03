@@ -29,8 +29,8 @@ type Config struct {
 }
 
 const (
-	defaultAPIBaseURL = "https://api-ai.zettaw.com"
-	defaultProxyURL   = "https://ai.zettaw.com"
+	defaultAPIBaseURL = "https://api.zettaw.ai"
+	defaultProxyURL   = "https://cortex.zettaw.ai"
 	defaultIssuer     = "https://auth.zettaw.com/oidc"
 	defaultClientID   = "47zprs756q91mge2fm0t8"
 	defaultAudience   = "https://api.zettaw.ai"

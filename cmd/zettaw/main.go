@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -46,23 +48,37 @@ func main() {
 	}
 }
 
-// launchClaude starts the claude CLI with zettaw credentials in the
-// environment, attached to this terminal. The chosen model from settings,
-// when set, is passed through as ANTHROPIC_MODEL.
+// launchClaude starts the claude CLI attached to this terminal, pointed at
+// the zettaw proxy with this device's API key (created or rotated here if
+// needed). The chosen model from settings, when set, is passed through as
+// ANTHROPIC_MODEL.
 func launchClaude(authClient *auth.Client, cfg config.Config) error {
-	toks := authClient.Tokens()
-	if toks == nil {
-		return fmt.Errorf("not logged in")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	dk, err := authClient.EnsureDeviceKey(ctx)
+	if err != nil {
+		return fmt.Errorf("%w (log in again to create this device's key)", err)
 	}
 	cmd := exec.Command("claude")
 	env := []string{
-		"ANTHROPIC_BASE_URL=" + cfg.APIBaseURL,
-		"ANTHROPIC_AUTH_TOKEN=" + toks.AccessToken,
+		"ANTHROPIC_BASE_URL=" + cfg.ProxyURL,
+		// sent as "Authorization: Bearer"; the proxy accepts gateway keys there
+		"ANTHROPIC_AUTH_TOKEN=" + dk.Key,
 	}
 	if s, err := config.LoadSettings(cfg.SettingsPath); err == nil && s.Model != "" {
 		env = append(env, "ANTHROPIC_MODEL="+s.Model)
 	}
-	cmd.Env = append(os.Environ(), env...)
+	// drop inherited Anthropic credentials/endpoints so ours are the only ones
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") ||
+			strings.HasPrefix(kv, "ANTHROPIC_AUTH_TOKEN=") ||
+			strings.HasPrefix(kv, "ANTHROPIC_BASE_URL=") ||
+			strings.HasPrefix(kv, "ANTHROPIC_MODEL=") {
+			continue
+		}
+		cmd.Env = append(cmd.Env, kv)
+	}
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }

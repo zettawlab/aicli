@@ -15,18 +15,21 @@ import (
 // PlanReference identifies the subscription plan in usage snapshots.
 type PlanReference struct {
 	ID   string `json:"id"`
-	Slug string `json:"slug"`
 	Name string `json:"name"`
 }
 
-// UsageWindow is spend against one plan budget window: rolling (4–5h,
+// UsageWindow is the live status of one usage window: rolling (4–5h,
 // activity-anchored), weekly (Mon 00:00 UTC), or monthly (billing period).
+// UsedPct (0–100) is always set. Limit, Currency, Used and Remaining are
+// present only for pay-as-you-go (credit) users, whose single monthly window
+// is their self-set cap; subscribers see the percentage only.
 type UsageWindow struct {
 	Kind      string    `json:"kind"`
-	Limit     float64   `json:"limit"`
+	UsedPct   float64   `json:"used_pct"`
+	Limit     *float64  `json:"limit"`
 	Currency  string    `json:"currency"`
-	Used      float64   `json:"used"`
-	Remaining float64   `json:"remaining"`
+	Used      *float64  `json:"used"`
+	Remaining *float64  `json:"remaining"`
 	StartsAt  time.Time `json:"starts_at,omitzero"`
 	ResetsAt  time.Time `json:"resets_at,omitzero"`
 }
@@ -46,13 +49,13 @@ type UsageLimits struct {
 
 // Usage is the GET /v1/usage snapshot: the subscription plan (nil for
 // pay-as-you-go credit users), its usage windows (subscribers get exactly
-// rolling, weekly, monthly in that order), and billing-period spend.
+// rolling, weekly, monthly in that order; credit users get none, or one
+// monthly window when they set a self-limit), and entitlement limits.
 type Usage struct {
 	Plan        *PlanReference `json:"plan"`
 	Windows     []UsageWindow  `json:"usage_windows"`
 	Concurrency *Concurrency   `json:"concurrency"`
 	Limits      *UsageLimits   `json:"limits"`
-	TotalSpend  *float64       `json:"total_spend_current_month"`
 	AsOf        time.Time      `json:"as_of,omitzero"`
 }
 
@@ -140,15 +143,23 @@ func (c *Client) UpdateCreditSettings(ctx context.Context, in CreditUpdate) (*Cr
 	return &out, nil
 }
 
-// Model is a model offered through zettaw with its pricing.
+// Model is a model offered through zettaw with its pricing. ID is the
+// identifier passed as `model` in proxy requests; Name is for display.
+// Nullable numeric fields decode as 0 when null.
 type Model struct {
-	Name          string   `json:"name"`
-	DisplayName   string   `json:"display_name"`
-	Capabilities  []string `json:"capabilities"`
-	ContextWindow int      `json:"context_window"`
-	Pricing       struct {
-		InputPrice  float64 `json:"input_price_per_1m_tokens"`
-		OutputPrice float64 `json:"output_price_per_1m_tokens"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	Capabilities    []string `json:"capabilities"`
+	ContextWindow   int      `json:"context_window"`
+	MaxOutputTokens int      `json:"max_output_tokens"`
+	Pricing         struct {
+		InputPrice      float64 `json:"input_price_per_1m_tokens"`
+		OutputPrice     float64 `json:"output_price_per_1m_tokens"`
+		CacheReadPrice  float64 `json:"cache_read_price_per_1m_tokens"`
+		CacheWritePrice float64 `json:"cache_write_price_per_1m_tokens"`
+		Currency        string  `json:"currency"`
+		BillingUnit     string  `json:"billing_unit"`
 	} `json:"pricing"`
 }
 
@@ -224,14 +235,21 @@ type ProxyStatus struct {
 	Latency time.Duration
 }
 
-// CheckProxy probes the AI proxy endpoint with a lightweight request and
-// reports reachability and round-trip latency. No auth needed.
+// ProxyURL is the configured AI proxy base URL.
+func (c *Client) ProxyURL() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.ProxyURL
+}
+
+// CheckProxy probes the proxy's public liveness endpoint (GET /v1/health)
+// and reports reachability and round-trip latency. No auth needed.
 func (c *Client) CheckProxy(ctx context.Context) ProxyStatus {
 	c.mu.Lock()
 	url := c.cfg.ProxyURL
 	c.mu.Unlock()
 	start := time.Now()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/v1/health", nil)
 	if err != nil {
 		return ProxyStatus{URL: url, Up: false}
 	}
@@ -240,8 +258,7 @@ func (c *Client) CheckProxy(ctx context.Context) ProxyStatus {
 		return ProxyStatus{URL: url, Up: false}
 	}
 	defer resp.Body.Close()
-	// any HTTP response counts as up; we only care that the endpoint answers
-	return ProxyStatus{URL: url, Up: true, Latency: time.Since(start)}
+	return ProxyStatus{URL: url, Up: resp.StatusCode == http.StatusOK, Latency: time.Since(start)}
 }
 
 // ErrNotLoggedIn is returned by API fetches without a stored access token.
