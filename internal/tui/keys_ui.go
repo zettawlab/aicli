@@ -59,9 +59,11 @@ func (a *App) keysKey(key string) (bool, tea.Cmd) {
 	case "s", "enter":
 		ks.reveal = !ks.reveal
 		return true, nil
-	case "r":
-		ks.loading = true
-		return true, a.loadAPIKeyCmd()
+	case "c":
+		if ks.device == nil {
+			return true, a.flash("no key on this device yet", true)
+		}
+		return true, a.copyFlash(ks.device.Key, "api key")
 	}
 	return false, nil
 }
@@ -85,9 +87,7 @@ func (a *App) viewKeys() string {
 		return b.String()
 	}
 
-	row := func(label, value string) {
-		fmt.Fprintf(&b, "  %s %s\n", DimStyle.Render(pad(label, 10)), value)
-	}
+	row := func(label, value string) { kv(&b, label, value) }
 	key := maskKey(dk.Key)
 	if ks.reveal {
 		key = dk.Key
@@ -108,9 +108,8 @@ func (a *App) viewKeys() string {
 	row("expires", DimStyle.Render(dk.ExpiresAt.Local().Format("2006-01-02")+
 		" · renews automatically"))
 
-	b.WriteString("\n" + DimStyle.Render("use it with other agents:") + "\n")
-	fmt.Fprintf(&b, "  %s\n", CodeStyle.Render("base url  "+a.auth.ProxyURL()))
-	b.WriteString("\n" + DimStyle.Render("one key per device, created at login · logout deletes it"))
+	b.WriteString("\n" + DimStyle.Render("one key per device, created at login · logout deletes it") + "\n")
+	b.WriteString(DimStyle.Render("env vars for running agents by hand are in the agents tab"))
 	if ks.loading {
 		b.WriteString("\n" + DimStyle.Render("refreshing…"))
 	}

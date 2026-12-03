@@ -7,11 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/zettawlab/code/internal/agents"
 	"github.com/zettawlab/code/internal/auth"
 	"github.com/zettawlab/code/internal/config"
 	"github.com/zettawlab/code/internal/tui"
@@ -38,49 +38,35 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Launching claude quits the TUI first; run it here with the terminal
+	// Launching an agent quits the TUI first; run it here with the terminal
 	// already restored from the alt screen.
-	if app.LaunchPending() {
-		if err := launchClaude(authClient, cfg); err != nil {
+	if id := app.LaunchAgent(); id != "" {
+		if err := launchAgent(authClient, cfg, id); err != nil {
 			fmt.Fprintf(os.Stderr, "zettaw: %v\n", err)
 			os.Exit(1)
 		}
 	}
 }
 
-// launchClaude starts the claude CLI attached to this terminal, pointed at
+// launchAgent starts the chosen agent attached to this terminal, pointed at
 // the zettaw proxy with this device's API key (created or rotated here if
-// needed). The chosen model from settings, when set, is passed through as
-// ANTHROPIC_MODEL.
-func launchClaude(authClient *auth.Client, cfg config.Config) error {
+// needed) and the chosen model from settings, when set.
+func launchAgent(authClient *auth.Client, cfg config.Config, id string) error {
+	ag := agents.ByID(id)
+	if ag == nil {
+		return fmt.Errorf("unknown agent %q", id)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	dk, err := authClient.EnsureDeviceKey(ctx)
 	if err != nil {
 		return fmt.Errorf("%w (log in again to create this device's key)", err)
 	}
-	cmd := exec.Command("claude")
-	env := []string{
-		"ANTHROPIC_BASE_URL=" + cfg.ProxyURL,
-		// sent as "Authorization: Bearer"; the proxy accepts gateway keys there
-		"ANTHROPIC_AUTH_TOKEN=" + dk.Key,
+	model := ""
+	if s, err := config.LoadSettings(cfg.SettingsPath); err == nil {
+		model = s.Model
 	}
-	if s, err := config.LoadSettings(cfg.SettingsPath); err == nil && s.Model != "" {
-		env = append(env, "ANTHROPIC_MODEL="+s.Model)
-	}
-	// drop inherited Anthropic credentials/endpoints so ours are the only ones
-	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") ||
-			strings.HasPrefix(kv, "ANTHROPIC_AUTH_TOKEN=") ||
-			strings.HasPrefix(kv, "ANTHROPIC_BASE_URL=") ||
-			strings.HasPrefix(kv, "ANTHROPIC_MODEL=") {
-			continue
-		}
-		cmd.Env = append(cmd.Env, kv)
-	}
-	cmd.Env = append(cmd.Env, env...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	return ag.Command(cfg.ProxyURL, dk.Key, model).Run()
 }
 
 // openURL opens the default browser at the verification URI. Unsupported

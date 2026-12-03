@@ -5,11 +5,14 @@ import "github.com/charmbracelet/lipgloss"
 
 // Shared palette and styles for the CLI.
 var (
-	BrandColor   = lipgloss.Color("#00D1B2") // zettaw cyan
-	AccentColor  = lipgloss.Color("#3DDC84") // green accent
+	// Adaptive pairs: the light variants are darker so text keeps contrast
+	// on white terminal backgrounds.
+	BrandColor   = lipgloss.AdaptiveColor{Light: "#00897B", Dark: "#00D1B2"} // zettaw cyan
+	AccentColor  = lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#3DDC84"} // green accent
 	DimColor     = lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#9CA3AF"}
-	ErrorColor   = lipgloss.Color("#FF5C7C")
-	SuccessColor = lipgloss.Color("#3DDC84")
+	ErrorColor   = lipgloss.AdaptiveColor{Light: "#C81E4A", Dark: "#FF5C7C"}
+	SuccessColor = lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#3DDC84"}
+	WarnColor    = lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FBBF24"}
 
 	BannerStyle = lipgloss.NewStyle().
 			Foreground(BrandColor).
@@ -31,6 +34,9 @@ var (
 
 	SuccessStyle = lipgloss.NewStyle().
 			Foreground(SuccessColor)
+
+	WarnStyle = lipgloss.NewStyle().
+			Foreground(WarnColor)
 
 	// LinkStyle marks endpoint addresses: cyan, underlined — reads as a URL.
 	LinkStyle = lipgloss.NewStyle().

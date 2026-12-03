@@ -35,7 +35,13 @@ type App struct {
 	models       []auth.Model
 	modelSel     int    // highlighted model row in the models table
 	chosen       string // selected model name (persisted preference)
-	modelMsg     string // transient feedback after choosing a model
+	usageErr     string // last usage/credit fetch error, "" when fine
+	modelsErr    string // last model catalog fetch error
+	refreshing   bool   // a dashboard fetch is in flight
+	refreshGen   int    // generation of the auto-refresh tick loop
+	notice       string // transient footer notice
+	noticeErr    bool
+	noticeGen    int
 	settingsPath string // where the chosen model persists
 	keys         *keysState
 	width        int
@@ -45,8 +51,10 @@ type App struct {
 	// loginStarted tracks that the user explicitly chose to log in, so the
 	// browser only opens on intent, never automatically.
 	loginStarted bool
-	// launchPending is set when the user asked to launch claude.
-	launchPending bool
+	// agentSel is the highlighted row in the agents tab.
+	agentSel int
+	// launchAgent is the id of the agent the user chose to launch.
+	launchAgent string
 	// quitArmed marks the first q/esc: the next q/esc within quitWindow
 	// confirms the quit; any other key disarms it.
 	quitArmed bool
@@ -76,7 +84,7 @@ const (
 	tabUsage
 	tabModels
 	tabKeys
-	tabLaunch
+	tabAgents
 	tabLogout
 	tabQuit
 )
@@ -106,11 +114,16 @@ type (
 		err error
 	}
 	usageLoadedMsg struct {
-		user   *auth.UserInfo
-		usage  *auth.Usage
-		credit *auth.Credit
-		models []auth.Model
+		user      *auth.UserInfo
+		usage     *auth.Usage
+		credit    *auth.Credit
+		models    []auth.Model
+		usageErr  error
+		modelsErr error
 	}
+	// usageTickMsg drives the periodic dashboard refresh; gen ties it to
+	// the loop that scheduled it so a re-login never runs two loops.
+	usageTickMsg    struct{ gen int }
 	proxyCheckedMsg struct {
 		status auth.ProxyStatus
 	}
@@ -150,7 +163,7 @@ func (a *App) Init() tea.Cmd {
 	cmds := []tea.Cmd{a.checkProxyCmd()}
 	if a.state == viewLoggedIn {
 		// resumed session: load profile and dashboard data in the background
-		cmds = append(cmds, a.fetchUsageCmd())
+		cmds = append(cmds, a.fetchUsageCmd(), a.startRefreshLoop())
 	}
 	return tea.Batch(cmds...)
 }
@@ -199,6 +212,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, cmd
 			}
 		}
+		// agents tab in focus: cursor + launch
+		if a.focus && a.state == viewLoggedIn && a.tab == tabAgents {
+			if handled, cmd := a.agentsKey(m.String()); handled {
+				return a, cmd
+			}
+		}
 		// models tab in focus: cursor + choose
 		if a.focus && a.state == viewLoggedIn && a.tab == tabModels && len(a.models) > 0 {
 			switch m.String() {
@@ -206,30 +225,27 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if a.modelSel > 0 {
 					a.modelSel--
 				}
-				a.modelMsg = ""
 				return a, nil
 			case "down", "j":
 				if a.modelSel < len(a.models)-1 {
 					a.modelSel++
 				}
-				a.modelMsg = ""
 				return a, nil
 			case "enter":
 				// choose the highlighted model and persist the preference;
 				// the cursor indexes the price-sorted rows as rendered
-				sorted := make([]auth.Model, len(a.models))
-				copy(sorted, a.models)
-				sort.SliceStable(sorted, func(i, j int) bool {
-					return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
-						sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
-				})
+				sorted := sortedModels(a.models)
 				if i := a.modelSel; i < len(sorted) {
+					if !a.modelAllowed(sorted[i].ID) {
+						return a, a.flash(sorted[i].Name+" is not included in your plan", true)
+					}
 					a.chosen = sorted[i].ID
 					if a.settingsPath != "" {
-						_ = config.SaveSettings(a.settingsPath, config.Settings{Model: a.chosen})
+						if err := config.SaveSettings(a.settingsPath, config.Settings{Model: a.chosen}); err != nil {
+							return a, a.flash(err.Error(), true)
+						}
 					}
-					a.modelMsg = "✓ model set to " + sorted[i].Name
-					return a, nil
+					return a, a.flash("model set to "+sorted[i].Name, false)
 				}
 			}
 		}
@@ -293,6 +309,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.err = ""
 				return a, a.Login()
 			}
+			if a.state == viewLoggedIn {
+				if a.tab == tabKeys {
+					if a.keys == nil {
+						a.keys = &keysState{}
+					}
+					a.keys.loading = true
+					return a, a.loadAPIKeyCmd()
+				}
+				a.refreshing = true
+				return a, a.fetchUsageCmd()
+			}
 		}
 
 	case loginStartedMsg:
@@ -312,13 +339,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.login.cancel = nil
 			a.login = nil
 		}
-		return a, a.fetchUsageCmd()
+		return a, tea.Batch(a.fetchUsageCmd(), a.startRefreshLoop())
 
 	case errMsg:
 		if a.state == viewLoggedIn && a.tab == tabKeys && a.keys != nil {
 			// surface errors inside the api key tab
 			a.keys.err = m.err.Error()
 			return a, nil
+		}
+		if a.state == viewLoggedIn {
+			return a, a.flash(m.err.Error(), true)
 		}
 		a.err = m.err.Error()
 		if a.state == viewPolling {
@@ -338,13 +368,45 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case usageLoadedMsg:
+		a.refreshing = false
 		if m.user != nil {
 			a.user = m.user
 		}
-		a.usage = m.usage
-		a.credit = m.credit
-		a.models = m.models
-		a.migrateChosen()
+		// a failed refresh keeps the last good data on screen
+		if m.usage != nil {
+			a.usage = m.usage
+		}
+		if m.credit != nil {
+			a.credit = m.credit
+		}
+		if m.models != nil {
+			a.models = m.models
+			a.migrateChosen()
+		}
+		a.usageErr, a.modelsErr = "", ""
+		if m.usageErr != nil {
+			a.usageErr = m.usageErr.Error()
+		}
+		if m.modelsErr != nil {
+			a.modelsErr = m.modelsErr.Error()
+		}
+		return a, nil
+
+	case usageTickMsg:
+		if m.gen != a.refreshGen || a.state != viewLoggedIn {
+			return a, nil // stale loop or logged out: let it die
+		}
+		next := a.usageTick()
+		if a.tab == tabUsage && !a.refreshing {
+			a.refreshing = true
+			return a, tea.Batch(a.fetchUsageCmd(), next)
+		}
+		return a, next
+
+	case noticeExpiredMsg:
+		if m.gen == a.noticeGen {
+			a.notice = ""
+		}
 		return a, nil
 
 	case quitArmExpiredMsg:
@@ -384,10 +446,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.sel = tabLogin
 		a.tab = tabLogin
 		a.err = ""
+		a.usageErr, a.modelsErr = "", ""
+		a.refreshGen++ // stop the refresh loop
 		if m.err != nil {
-			a.err = m.err.Error()
+			return a, a.flash(m.err.Error(), true)
 		}
-		return a, nil
+		return a, a.flash("logged out", false)
 	}
 	return a, nil
 }
@@ -480,12 +544,6 @@ func (a *App) onEnter() tea.Cmd {
 			a.keys.loading = true
 			return a.loadAPIKeyCmd()
 		}
-		if a.tab == tabLaunch {
-			// Launching claude hands the terminal to another TUI: quit, main
-			// runs the launcher after teardown.
-			a.launchPending = true
-			return tea.Quit
-		}
 	}
 	return nil
 }
@@ -531,21 +589,37 @@ func (a *App) fetchUsageCmd() tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
 		defer cancel()
 		ui, _ := a.auth.UserInfo(ctx)
-		usage, _ := a.auth.FetchUsage(ctx)
-		credit, _ := a.auth.FetchCredit(ctx)
-		models, _ := a.auth.FetchModels(ctx)
-		return usageLoadedMsg{user: ui, usage: usage, credit: credit, models: models}
+		usage, usageErr := a.auth.FetchUsage(ctx)
+		credit, creditErr := a.auth.FetchCredit(ctx)
+		models, modelsErr := a.auth.FetchModels(ctx)
+		if usageErr == nil {
+			usageErr = creditErr
+		}
+		return usageLoadedMsg{user: ui, usage: usage, credit: credit, models: models,
+			usageErr: usageErr, modelsErr: modelsErr}
 	}
+}
+
+// usageRefreshInterval is how often the usage tab refreshes while open.
+const usageRefreshInterval = 60 * time.Second
+
+// startRefreshLoop begins a new periodic refresh loop, retiring any older
+// one (its ticks no longer match refreshGen).
+func (a *App) startRefreshLoop() tea.Cmd {
+	a.refreshGen++
+	return a.usageTick()
+}
+
+// usageTick schedules the next tick of the current refresh loop.
+func (a *App) usageTick() tea.Cmd {
+	gen := a.refreshGen
+	return tea.Tick(usageRefreshInterval, func(time.Time) tea.Msg {
+		return usageTickMsg{gen: gen}
+	})
 }
 
 // dashboardTimeout bounds plan/usage/model fetches.
 const dashboardTimeout = 15 * time.Second
-
-// LaunchPending reports whether the user asked to launch claude; main checks
-// it after the program exits and runs the launcher then.
-func (a *App) LaunchPending() bool {
-	return a.launchPending
-}
 
 // pollCmd polls the token endpoint in the background until approval. The
 // returned command owns the context; a stores its cancel func so quit/error
@@ -752,8 +826,20 @@ func (a *App) footerHint() string {
 	if a.quitArmed {
 		return ErrorStyle.Render("press q again to quit")
 	}
+	if n := a.noticeLine(); n != "" {
+		return n
+	}
 	if a.state == viewLoggedIn && a.tab == tabKeys && a.focus {
-		return DimStyle.Render("s show/hide key · r refresh · ← back to menu")
+		return DimStyle.Render("s show/hide · c copy key · r refresh · ← menu")
+	}
+	if a.state == viewLoggedIn && a.tab == tabAgents && a.focus {
+		return DimStyle.Render("↑ ↓ select · enter launch · e copy env · c copy install · ← menu")
+	}
+	if a.state == viewLoggedIn && a.tab == tabModels && a.focus {
+		return DimStyle.Render("↑ ↓ select · enter choose · r refresh · ← menu")
+	}
+	if a.state == viewLoggedIn {
+		return DimStyle.Render("↑ ↓ move · → open · ← menu · r refresh · q quit")
 	}
 	return DimStyle.Render("↑ ↓ move · → open · ← menu · q to quit")
 }
@@ -853,8 +939,8 @@ func (a *App) viewTab() string {
 		return a.viewModels()
 	case tabKeys:
 		return a.viewKeys()
-	case tabLaunch:
-		return a.viewLaunch()
+	case tabAgents:
+		return a.viewAgents()
 	case tabLogout:
 		return a.viewLogout()
 	case tabQuit:
@@ -904,14 +990,14 @@ func (a *App) viewAccount() string {
 	u := a.user
 	if u != nil {
 		rows := []struct{ label, value string }{
-			{"full name", a.userFullName()},
-			{"user id", u.Sub},
+			{"name", a.userFullName()},
 			{"email", u.Email},
 			{"username", u.Username},
+			{"user id", u.Sub},
 		}
 		for _, r := range rows {
 			if r.value != "" {
-				fmt.Fprintf(&b, "  %-16s %s\n", r.label, DimStyle.Render(r.value))
+				kv(&b, r.label, r.value)
 			}
 		}
 	} else {
@@ -961,46 +1047,70 @@ func (a *App) viewUsage() string {
 	b.WriteString(TitleStyle.Render("usage"))
 	b.WriteString("\n")
 	if a.usage == nil && a.credit == nil {
+		if a.usageErr != "" {
+			b.WriteString(ErrorStyle.Render("couldn't load usage: "+a.usageErr) + "\n")
+			b.WriteString(DimStyle.Render("press r to retry"))
+			return b.String()
+		}
 		b.WriteString(DimStyle.Render("loading…"))
 		return b.String()
 	}
 
 	// entitlement: subscription plan, or pay-as-you-go credit
 	if name := a.planName(); name != "" {
-		b.WriteString("  plan           " + CodeStyle.Render(name) + "\n")
+		kv(&b, "plan", CodeStyle.Render(name))
 	} else {
-		b.WriteString("  plan           " + DimStyle.Render("none — paying with credit") + "\n")
+		kv(&b, "plan", DimStyle.Render("none — paying with credit"))
 	}
 
 	// credit: balance, self-set monthly limit, spillover opt-in
 	if c := a.credit; c != nil {
-		b.WriteString("  credit         " + CodeStyle.Render(money(c.Balance, c.Currency)))
+		kv(&b, "credit", CodeStyle.Render(money(c.Balance, c.Currency)))
 		if c.MonthlyLimit != nil {
-			b.WriteString(DimStyle.Render("  self-limit " + money(*c.MonthlyLimit, c.Currency) + "/mo"))
+			kv(&b, "self-limit", money(*c.MonthlyLimit, c.Currency)+DimStyle.Render(" / month"))
 		}
-		if c.ExtraUsage {
-			b.WriteString(DimStyle.Render("  spillover on"))
+		if a.usage != nil && a.usage.Plan != nil {
+			spill := DimStyle.Render("off — requests stop when a window is full")
+			if c.ExtraUsage {
+				spill = "on" + DimStyle.Render(" — credit covers usage past the plan")
+			}
+			kv(&b, "spillover", spill)
 		}
-		b.WriteString("\n")
+	}
+	if u := a.usage; u != nil && u.Concurrency != nil && u.Concurrency.Limit != nil {
+		kv(&b, "parallel", fmt.Sprintf("%d / %d", u.Concurrency.Current, *u.Concurrency.Limit)+
+			DimStyle.Render(" requests in flight"))
 	}
 
-	// plan usage windows: rolling, weekly, monthly (credit users usually
-	// have none — their spend draws down the credit balance)
+	// usage windows: subscribers get rolling, weekly, monthly; credit users
+	// none, or one monthly window for their self-set limit
 	if a.usage != nil && len(a.usage.Windows) > 0 {
-		b.WriteString("\n  " + TitleStyle.Render("usage windows") + "\n")
+		b.WriteString("\n  " + TitleStyle.Render("windows") + "\n")
 		for _, w := range a.usage.Windows {
-			// subscribers get used_pct only; credit users also get money
-			line := fmt.Sprintf("  %-9s %s  %5.1f%%", w.Kind, priceBar(w.UsedPct, 100), w.UsedPct)
+			line := fmt.Sprintf("  %s %s %s",
+				DimStyle.Render(pad(w.Kind, kvLabelW)), usageBar(w.UsedPct, 20), pctStyle(w.UsedPct))
 			if w.Used != nil && w.Limit != nil {
-				line += "  " + money(*w.Used, w.Currency) + " / " + money(*w.Limit, w.Currency)
+				line += "  " + money(*w.Used, w.Currency) + DimStyle.Render(" of ") + money(*w.Limit, w.Currency)
 			}
 			if !w.ResetsAt.IsZero() {
-				line += DimStyle.Render("  resets " + formatReset(w.Kind, w.ResetsAt))
+				line += DimStyle.Render("  resets in " + until(w.ResetsAt))
 			}
 			b.WriteString(line + "\n")
 		}
 	} else if a.usage != nil && a.usage.Plan == nil {
-		b.WriteString("\n" + DimStyle.Render("no plan windows — spend draws down the credit balance"))
+		b.WriteString("\n" + DimStyle.Render("no usage windows — spend draws down the credit balance") + "\n")
+	}
+
+	// footer: freshness, refresh state, last error (data above is kept)
+	b.WriteString("\n")
+	switch {
+	case a.refreshing:
+		b.WriteString(DimStyle.Render("refreshing…"))
+	case a.usageErr != "":
+		b.WriteString(ErrorStyle.Render("refresh failed: "+a.usageErr) + DimStyle.Render(" · r to retry"))
+	case a.usage != nil && !a.usage.AsOf.IsZero():
+		b.WriteString(DimStyle.Render("updated " + a.usage.AsOf.Local().Format("15:04") +
+			" · refreshes every minute"))
 	}
 	return b.String()
 }
@@ -1010,65 +1120,88 @@ func (a *App) viewModels() string {
 	b.WriteString(TitleStyle.Render("models"))
 	b.WriteString("\n")
 	if len(a.models) == 0 {
+		if a.modelsErr != "" {
+			b.WriteString(ErrorStyle.Render("couldn't load models: "+a.modelsErr) + "\n")
+			b.WriteString(DimStyle.Render("press r to retry"))
+			return b.String()
+		}
 		b.WriteString(DimStyle.Render("loading…"))
 		return b.String()
 	}
 
-	// one bar per model, in+out total pricing; rows sorted priciest first.
-	// Column layout:  name | context | bar | amount, with a header row and
-	// a light rule under it so rows read as a real table.
-	sorted := make([]auth.Model, len(a.models))
-	copy(sorted, a.models)
+	// rows sorted priciest first; columns: name | context | in | out | bar.
+	// Models outside the plan's allowed list are dimmed and can't be chosen.
+	sorted := sortedModels(a.models)
+	highest := sorted[0].Pricing.InputPrice + sorted[0].Pricing.OutputPrice
+
+	const colCtx, colPrice = 7, 8
+	colName := len("model")
+	for _, m := range sorted {
+		colName = max(colName, runewidth.StringWidth(m.Name))
+	}
+	colName = min(colName, 28)
+
+	fmt.Fprintf(&b, "      %s %s %s %s\n",
+		DimStyle.Render(pad("model", colName)), DimStyle.Render(pad("context", colCtx)),
+		DimStyle.Render(pad("input", colPrice)), DimStyle.Render(pad("output", colPrice)))
+	for i, m := range sorted {
+		allowed := a.modelAllowed(m.ID)
+		marker := DimStyle.Render("○ ")
+		if m.ID == a.modelName() {
+			marker = SuccessStyle.Render("● ")
+		}
+		cursor := "  "
+		if i == a.modelSel && a.focus {
+			cursor = BannerStyle.Render("▸ ")
+		}
+		name := m.Name
+		if runewidth.StringWidth(name) > colName {
+			name = runewidth.Truncate(name, colName, "…")
+		}
+		nameCell := CodeStyle.Render(pad(name, colName))
+		tail := priceBar(m.Pricing.InputPrice+m.Pricing.OutputPrice, highest)
+		if !allowed {
+			nameCell = DimStyle.Render(pad(name, colName))
+			tail = DimStyle.Render("not in plan")
+		}
+		fmt.Fprintf(&b, "  %s%s%s %s %s %s %s\n",
+			cursor, marker, nameCell,
+			DimStyle.Render(pad(formatCtx(m.ContextWindow), colCtx)),
+			pad(dollar(m.Pricing.InputPrice), colPrice),
+			pad(dollar(m.Pricing.OutputPrice), colPrice),
+			tail)
+	}
+	if a.modelsErr != "" {
+		b.WriteString("\n" + ErrorStyle.Render("refresh failed: "+a.modelsErr))
+	}
+	b.WriteString("\n" + DimStyle.Render("USD per 1M tokens · sorted priciest first · enter to choose"))
+	return b.String()
+}
+
+// sortedModels returns a copy of ms ordered priciest (input+output) first;
+// the models view and its cursor both index this order.
+func sortedModels(ms []auth.Model) []auth.Model {
+	sorted := make([]auth.Model, len(ms))
+	copy(sorted, ms)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
 			sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
 	})
-	highest := sorted[0].Pricing.InputPrice + sorted[0].Pricing.OutputPrice
+	return sorted
+}
 
-	// name column widens to the longest displayed name, clamped so names
-	// longer than maxName get truncated (keeps table columns aligned)
-	const colCtx = 8
-	maxName := len("model")
-	for _, m := range sorted {
-		if w := runewidth.StringWidth(m.Name); w > maxName {
-			// the cursor+marker sit before the name: 4 chars
-			maxName = w + 4
+// modelAllowed reports whether the caller's entitlement permits model id.
+// A nil allowed list (or no usage loaded yet) means every model.
+func (a *App) modelAllowed(id string) bool {
+	if a.usage == nil || a.usage.Limits == nil || a.usage.Limits.AllowedModels == nil {
+		return true
+	}
+	for _, m := range a.usage.Limits.AllowedModels {
+		if strings.EqualFold(m, id) {
+			return true
 		}
 	}
-	if maxName > 42 {
-		maxName = 42 // cap: longest practical name before the pane scrolls
-	}
-	colName := maxName
-	fmt.Fprintf(&b, "  %s│%s│%s\n",
-		DimStyle.Render(pad("model", colName)), DimStyle.Render(pad("context", colCtx)),
-		DimStyle.Render("price / 1M tokens"))
-	for i, m := range sorted {
-		total := m.Pricing.InputPrice + m.Pricing.OutputPrice
-		// default pick (no saved choice): the priciest row
-		isChosen := m.ID == a.chosen || (a.chosen == "" && i == 0)
-		marker := "○ "
-		if isChosen {
-			marker = SuccessStyle.Render("● ")
-		}
-		cursor := "  "
-		if i == a.modelSel {
-			cursor = "▸ "
-		}
-		// truncate over-long names to fit the column
-		name := m.Name
-		if w := runewidth.StringWidth(name); w > colName-4 {
-			name = runewidth.Truncate(name, colName-5, "…")
-		}
-		fmt.Fprintf(&b, "  %s%s│%s│%s %s\n",
-			cursor, marker+CodeStyle.Render(pad(name, colName-4)),
-			DimStyle.Render(pad(formatCtx(m.ContextWindow), colCtx)),
-			priceBar(total, highest), dollar(total))
-	}
-	if a.modelMsg != "" {
-		b.WriteString("\n" + SuccessStyle.Render(a.modelMsg))
-	}
-	b.WriteString("\n" + DimStyle.Render("in+out total, USD per 1M tokens · sorted priciest first · enter to choose"))
-	return b.String()
+	return false
 }
 
 // pad left-aligns s into a n-wide plain chunk (visible width only; escape
@@ -1135,37 +1268,22 @@ func (a *App) migrateChosen() {
 }
 
 // modelName returns the effective model: saved choice, else the priciest
-// catalog row once models are loaded, else empty.
+// model the plan allows once models are loaded, else empty.
 func (a *App) modelName() string {
 	if a.chosen != "" {
 		return a.chosen
 	}
-	if len(a.models) > 0 {
-		sorted := make([]auth.Model, len(a.models))
-		copy(sorted, a.models)
-		sort.SliceStable(sorted, func(i, j int) bool {
-			return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
-				sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
-		})
-		return sorted[0].ID
+	for _, m := range sortedModels(a.models) {
+		if a.modelAllowed(m.ID) {
+			return m.ID
+		}
 	}
 	return ""
 }
 
-// maxTotalPrice is the highest in+out total in the catalog.
-func maxTotalPrice(ms []auth.Model) float64 {
-	mx := 0.0
-	for _, m := range ms {
-		if t := m.Pricing.InputPrice + m.Pricing.OutputPrice; t > mx {
-			mx = t
-		}
-	}
-	return mx
-}
-
-// dollar is a fixed-width price amount.
+// dollar is a price amount with cents.
 func dollar(n float64) string {
-	return fmt.Sprintf("$%-5.2f", n)
+	return fmt.Sprintf("$%.2f", n)
 }
 
 // priceBar renders a 10-slot bar scaled to max: filled slots as brand
@@ -1198,18 +1316,6 @@ func formatCtx(n int) string {
 	default:
 		return fmt.Sprintf("%d", n)
 	}
-}
-
-func (a *App) viewLaunch() string {
-	var b strings.Builder
-	b.WriteString(TitleStyle.Render("launch claude"))
-	b.WriteString("\n")
-	b.WriteString(DimStyle.Render("press ") + CodeStyle.Render("enter") +
-		DimStyle.Render(" to start claude through zettaw") + "\n\n")
-	b.WriteString(DimStyle.Render("zettaw will hand this terminal to the claude CLI"))
-	b.WriteString("\n")
-	b.WriteString(DimStyle.Render("with your zettaw credentials already configured"))
-	return b.String()
 }
 
 // viewLogout is the logout option: confirmation before wiping the session.
