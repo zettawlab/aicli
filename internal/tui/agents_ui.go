@@ -118,10 +118,29 @@ func (a *App) viewAgents() string {
 // the chosen model.
 func (a *App) agentEnv(ag *agents.Agent, key string) string {
 	var lines []string
-	for _, kv := range ag.Env(a.auth.ProxyURL(), key, a.modelName()) {
+	l := a.LaunchSettings()
+	l.APIKey = key
+	for _, kv := range ag.Env(l) {
+		if strings.HasSuffix(kv, "=") {
+			continue // blank-outs only matter when launched from here
+		}
 		lines = append(lines, "export "+kv)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// LaunchSettings is what the chosen agent runs with: the proxy, and the
+// model shown in the agents tab (saved choice, else the default) with its
+// catalog context window. APIKey is left for the caller to fill.
+func (a *App) LaunchSettings() agents.Launch {
+	l := agents.Launch{ProxyURL: a.auth.ProxyURL(), Model: a.modelName()}
+	for _, m := range a.models {
+		if m.ID == l.Model {
+			l.ContextWindow = m.ContextWindow
+			break
+		}
+	}
+	return l
 }
 
 // LaunchAgent returns the id of the agent the user chose to launch, or ""

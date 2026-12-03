@@ -41,7 +41,7 @@ func main() {
 	// Launching an agent quits the TUI first; run it here with the terminal
 	// already restored from the alt screen.
 	if id := app.LaunchAgent(); id != "" {
-		if err := launchAgent(authClient, cfg, id); err != nil {
+		if err := launchAgent(authClient, id, app.LaunchSettings()); err != nil {
 			fmt.Fprintf(os.Stderr, "zettaw: %v\n", err)
 			os.Exit(1)
 		}
@@ -50,8 +50,8 @@ func main() {
 
 // launchAgent starts the chosen agent attached to this terminal, pointed at
 // the zettaw proxy with this device's API key (created or rotated here if
-// needed) and the chosen model from settings, when set.
-func launchAgent(authClient *auth.Client, cfg config.Config, id string) error {
+// needed) and the model the agents tab showed.
+func launchAgent(authClient *auth.Client, id string, l agents.Launch) error {
 	ag := agents.ByID(id)
 	if ag == nil {
 		return fmt.Errorf("unknown agent %q", id)
@@ -62,11 +62,13 @@ func launchAgent(authClient *auth.Client, cfg config.Config, id string) error {
 	if err != nil {
 		return fmt.Errorf("%w (log in again to create this device's key)", err)
 	}
-	model := ""
-	if s, err := config.LoadSettings(cfg.SettingsPath); err == nil {
-		model = s.Model
+	l.APIKey = dk.Key
+	cmd, cleanup, err := ag.Command(l)
+	if err != nil {
+		return err
 	}
-	return ag.Command(cfg.ProxyURL, dk.Key, model).Run()
+	defer cleanup()
+	return cmd.Run()
 }
 
 // openURL opens the default browser at the verification URI. Unsupported
