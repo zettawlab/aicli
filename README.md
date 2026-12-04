@@ -25,7 +25,15 @@ Single-box TUI (Bubble Tea): banner up top, vertical option list, content below.
 
 ## install
 
-Requires Go 1.26+.
+One-line installer (macOS / Linux) — downloads the latest released binary, verifies its checksum, installs to `/usr/local/bin`:
+
+    curl -fsSL https://raw.githubusercontent.com/zettawlab/aicli/main/install.sh | sh
+
+Override the install dir or pin a version:
+
+    curl -fsSL https://raw.githubusercontent.com/zettawlab/aicli/main/install.sh | ZETTAW_INSTALL_DIR=~/.local/bin ZETTAW_VERSION=v1.1.2 sh
+
+With [Go](https://go.dev) 1.26+:
 
     go install github.com/zettawlab/aicli/cmd/zettaw@latest
 
