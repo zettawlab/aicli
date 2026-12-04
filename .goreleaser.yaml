@@ -27,9 +27,9 @@ builds:
       - arm64
     ldflags:
       - -s -w
-      - -X github.com/zettawlab/code/internal/version.Version={{.Version}}
-      - -X github.com/zettawlab/code/internal/version.Commit={{.Commit}}
-      - -X github.com/zettawlab/code/internal/version.BuildTime={{.Date}}
+      - -X github.com/zettawlab/aicli/internal/version.Version={{.Version}}
+      - -X github.com/zettawlab/aicli/internal/version.Commit={{.Commit}}
+      - -X github.com/zettawlab/aicli/internal/version.BuildTime={{.Date}}
 
 archives:
   - formats: [tar.gz]
@@ -42,6 +42,6 @@ checksum:
 release:
   github:
     owner: zettawlab
-    name: code
+    name: aicli
   draft: false
   prerelease: auto

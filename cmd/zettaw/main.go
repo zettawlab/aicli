@@ -11,10 +11,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/zettawlab/code/internal/agents"
-	"github.com/zettawlab/code/internal/auth"
-	"github.com/zettawlab/code/internal/config"
-	"github.com/zettawlab/code/internal/tui"
+	"github.com/zettawlab/aicli/internal/agents"
+	"github.com/zettawlab/aicli/internal/auth"
+	"github.com/zettawlab/aicli/internal/config"
+	"github.com/zettawlab/aicli/internal/tui"
 )
 
 func main() {

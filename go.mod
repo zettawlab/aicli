@@ -1,4 +1,4 @@
-module github.com/zettawlab/code
+module github.com/zettawlab/aicli
 
 go 1.26.6
 

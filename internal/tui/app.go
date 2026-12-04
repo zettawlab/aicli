@@ -12,9 +12,9 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mattn/go-runewidth"
 
-	"github.com/zettawlab/code/internal/auth"
-	"github.com/zettawlab/code/internal/config"
-	"github.com/zettawlab/code/internal/version"
+	"github.com/zettawlab/aicli/internal/auth"
+	"github.com/zettawlab/aicli/internal/config"
+	"github.com/zettawlab/aicli/internal/version"
 )
 
 // App is the root Bubble Tea model: a single bordered box holding the

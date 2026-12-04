@@ -1,4 +1,14 @@
+<div align="center">
+
+<img src=".github/assets/banner.png" alt="zettaw.ai" width="564">
+
 # zettaw code
+
+[![release](https://img.shields.io/github/v/release/zettawlab/aicli?logo=github)](https://github.com/zettawlab/aicli/releases)
+[![license](https://img.shields.io/github/license/zettawlab/aicli)](LICENSE)
+[![go](https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
+
+</div>
 
 CLI for [zettaw.ai](https://zettaw.ai) — the ai credit layer for your coding agents. Sign in, check usage and plan, browse model prices, and launch [Claude Code](https://claude.com/claude-code) through your zettaw account.
 
@@ -17,7 +27,7 @@ Single-box TUI (Bubble Tea): banner up top, vertical option list, content below.
 
 Requires Go 1.26+.
 
-    go install github.com/zettawlab/code/cmd/zettaw@latest
+    go install github.com/zettawlab/aicli/cmd/zettaw@latest
 
 Or build from a checkout:
 
@@ -44,8 +54,13 @@ Defaults are baked in; environment variables override for local development:
 | variable            | purpose                      |
 | ------------------- | ---------------------------- |
 | `ZETTAW_API_URL`    | Console API base URL         |
+| `ZETTAW_PROXY_URL`  | Agent proxy base URL         |
 | `ZETTAW_ISSUER`     | OIDC issuer URL              |
 | `ZETTAW_CLIENT_ID`  | OAuth client id              |
 | `ZETTAW_AUDIENCE`   | API resource indicator       |
 
 Tokens persist at `$(UserConfigDir)/zettaw/credentials.json` (0600).
+
+## license
+
+[MIT](LICENSE) © Zettaw

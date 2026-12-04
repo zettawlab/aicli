@@ -10,7 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/zettawlab/code/internal/agents"
+	"github.com/zettawlab/aicli/internal/agents"
 )
 
 // agentsKey routes a key press on the agents tab.

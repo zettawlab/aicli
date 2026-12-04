@@ -11,7 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/zettawlab/code/internal/auth"
+	"github.com/zettawlab/aicli/internal/auth"
 )
 
 // keysState is the api key tab: this device's key as stored locally, its

@@ -19,7 +19,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
-	"github.com/zettawlab/code/internal/config"
+	"github.com/zettawlab/aicli/internal/config"
 )
 
 // TokenSet is what the CLI persists between runs.

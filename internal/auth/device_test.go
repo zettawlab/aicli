@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/zettawlab/code/internal/config"
+	"github.com/zettawlab/aicli/internal/config"
 )
 
 func TestDeviceKeyName(t *testing.T) {
