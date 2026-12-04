@@ -5,7 +5,7 @@
 # zettaw aicli
 
 [![release](https://img.shields.io/github/v/release/zettawlab/aicli?logo=github)](https://github.com/zettawlab/aicli/releases)
-[![license](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-orange)](LICENSE)
+[![license](https://img.shields.io/github/license/zettawlab/aicli)](LICENSE)
 [![go](https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
 
 </div>
@@ -77,4 +77,4 @@ Tokens persist at `$(UserConfigDir)/zettaw/credentials.json` (0600).
 
 ## license
 
-[PolyForm Noncommercial 1.0.0](LICENSE) — free for personal and noncommercial use. Commercial use requires a separate license from [zettaw.ai](https://zettaw.ai). © Zettaw
+[GNU AGPL-3.0](LICENSE) © Zettaw. Free to use, study, and modify — including commercially — but anyone who distributes a modified version (or offers it as a network service) must release its source under AGPL-3.0.
