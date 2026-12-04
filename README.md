@@ -12,6 +12,12 @@
 
 CLI for [zettaw.ai](https://zettaw.ai) — the ai credit layer for your coding agents. Sign in, check usage and plan, browse model prices, and launch [Claude Code](https://claude.com/claude-code) through your zettaw account.
 
+## quick install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zettawlab/aicli/main/install.sh | sh
+```
+
 ## what it does
 
 - **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once. Login also creates this device's API key (`cli@<hostname>#<deviceid>`, 90-day expiry, rotated automatically), stored with the tokens
