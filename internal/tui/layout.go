@@ -36,7 +36,7 @@ func (a *App) isNarrowTerminal() bool {
 func (a *App) viewSidebar() string {
 	var b strings.Builder
 
-	b.WriteString(BannerStyle.Render("zettaw code") + "\n")
+	b.WriteString(BannerStyle.Render("zettaw aicli") + "\n")
 
 	b.WriteString("\n\n")
 	// menu items two-space indented; the highlighted one gets the active

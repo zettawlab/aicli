@@ -1,4 +1,4 @@
-# zettaw code — command runner
+# zettaw aicli — command runner
 # usage: just <recipe>   (run `just` to list all)
 
 # Version metadata baked into the binary via -ldflags (mirrors goreleaser).
