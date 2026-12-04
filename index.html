@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zettaw aicli</title>
+<meta name="description" content="Install the zettaw CLI: sign in, check usage and model prices, and launch coding agents through your zettaw account.">
+<link rel="icon" type="image/png" href="assets/banner.png">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #1e2526;
+    --panel: #273030;
+    --panel-2: #212a2a;
+    --text: #e8f0ee;
+    --dim: #9db4b0;
+    --teal: #2fbfae;
+    --teal-ink: #06231f;
+    --line: #35403f;
+    font-size: 16px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--teal); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  a:focus-visible, button:focus-visible, .copy:focus-visible {
+    outline: 2px solid var(--teal);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 0 20px; }
+
+  header { padding: 56px 0 0; }
+  .logo { display: block; width: 282px; max-width: 70%; height: auto; }
+  .tagline { color: var(--dim); margin: 20px 0 0; font-size: 1.05rem; }
+  .tagline strong { color: var(--text); font-weight: 600; }
+
+  .install { margin: 36px 0 0; }
+  .install .label { font-size: .8rem; color: var(--dim); margin-bottom: 8px; }
+  .install-row {
+    display: flex; align-items: stretch; gap: 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .install-row code {
+    flex: 1;
+    padding: 14px 16px;
+    font-size: .92rem;
+    overflow-x: auto;
+    white-space: nowrap;
+    color: var(--text);
+  }
+  .install-row code .prompt { color: var(--teal); user-select: none; }
+  .copy {
+    font: inherit;
+    background: none;
+    border: none;
+    border-left: 1px solid var(--line);
+    color: var(--dim);
+    padding: 0 18px;
+    cursor: pointer;
+    font-size: .85rem;
+    white-space: nowrap;
+  }
+  .copy:hover { color: var(--text); background: var(--panel-2); }
+  .copy.copied { color: var(--teal); }
+  .alt-note { color: var(--dim); font-size: .85rem; margin-top: 10px; }
+  .alt-note code { color: var(--text); }
+
+  .badges { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    color: var(--dim);
+    font-size: .78rem;
+    padding: 3px 10px;
+  }
+  .pill.v { color: var(--teal); border-color: var(--teal); }
+
+  section { padding: 44px 0 0; }
+  h2 {
+    font-size: .85rem;
+    font-weight: 600;
+    color: var(--dim);
+    margin: 0 0 18px;
+    letter-spacing: .02em;
+  }
+
+  .tabs { border-top: 1px solid var(--line); }
+  .tab {
+    display: grid;
+    grid-template-columns: 130px 1fr;
+    gap: 16px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: .92rem;
+  }
+  .tab .k { color: var(--teal); }
+  .tab .d { color: var(--dim); }
+  .tab .d strong { color: var(--text); font-weight: 600; }
+
+  .agents { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .agent {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .agent .name { font-weight: 600; }
+  .agent .who { color: var(--dim); font-size: .82rem; margin-top: 4px; }
+
+  .steps { border-top: 1px solid var(--line); }
+  .step {
+    display: grid;
+    grid-template-columns: 34px 1fr;
+    gap: 14px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: .92rem;
+  }
+  .step .n { color: var(--teal); }
+  .step p { margin: 0; color: var(--dim); }
+  .step p strong { color: var(--text); font-weight: 600; }
+  .step code {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: .85rem;
+    color: var(--text);
+  }
+
+  footer {
+    margin-top: 64px;
+    border-top: 1px solid var(--line);
+    padding: 24px 0 48px;
+    color: var(--dim);
+    font-size: .82rem;
+  }
+  footer .row { display: flex; gap: 24px; flex-wrap: wrap; }
+
+  @media (max-width: 560px) {
+    .agents { grid-template-columns: 1fr; }
+    .tab { grid-template-columns: 96px 1fr; gap: 10px; }
+    header { padding-top: 40px; }
+    .install-row { flex-direction: column; }
+    .install-row code { white-space: normal; word-break: break-all; }
+    .copy {
+      border-left: none;
+      border-top: 1px solid var(--line);
+      padding: 12px;
+      text-align: center;
+      min-height: 44px;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <img class="logo" src="assets/banner.png" alt="zettaw.ai" width="564" height="124" fetchpriority="high">
+    <p class="tagline">
+      The command line for <strong>zettaw.ai</strong>. Sign in once, watch your
+      credit balance and plan, browse model prices, and launch coding agents
+      through your zettaw account.
+    </p>
+
+    <div class="install">
+      <div class="label" id="install-label">Install</div>
+      <div class="install-row" role="group" aria-labelledby="install-label">
+        <code id="cmd"><span class="prompt">$ </span>curl -fsSL https://cli.zettaw.ai/install.sh | sh</code>
+        <button class="copy" id="copy" type="button" aria-label="Copy install command to clipboard">copy</button>
+      </div>
+      <p class="alt-note">
+        macOS and Linux. Installs to <code>/usr/local/bin</code> (may ask for your
+        password). Or with Go: <code>go install github.com/zettawlab/aicli/cmd/zettaw@latest</code>
+      </p>
+    </div>
+
+    <div class="badges">
+      <span class="pill v">v1.1.4</span>
+      <span class="pill">macOS · Linux</span>
+      <span class="pill">AGPL-3.0</span>
+    </div>
+  </header>
+
+  <main>
+    <section aria-labelledby="wh">
+      <h2 id="wh">What it does</h2>
+      <div class="tabs">
+        <div class="tab"><span class="k">login</span><span class="d"><strong>Device-code sign-in.</strong> Tokens and a per-device API key persist between runs.</span></div>
+        <div class="tab"><span class="k">usage</span><span class="d"><strong>Credit balance</strong> and the plan's rolling, weekly, and monthly usage windows.</span></div>
+        <div class="tab"><span class="k">models</span><span class="d"><strong>Model catalog</strong> with input and output prices.</span></div>
+        <div class="tab"><span class="k">api key</span><span class="d"><strong>This device's key:</strong> status, last use, expiry. Masked until you reveal it.</span></div>
+        <div class="tab"><span class="k">agents</span><span class="d"><strong>Launch a coding agent</strong> against the zettaw proxy with your device key.</span></div>
+        <div class="tab"><span class="k">logout</span><span class="d"><strong>Deletes the device key</strong> and clears the stored session.</span></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="ag">
+      <h2 id="ag">Agents it can launch</h2>
+      <div class="agents">
+        <div class="agent"><div class="name">Claude Code</div><div class="who">Anthropic's agentic coding CLI</div></div>
+        <div class="agent"><div class="name">Codex CLI</div><div class="who">OpenAI's agentic coding CLI</div></div>
+        <div class="agent"><div class="name">OpenCode</div><div class="who">Open-source coding agent</div></div>
+        <div class="agent"><div class="name">Goose</div><div class="who">Open-source AI agent by Block</div></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="gs">
+      <h2 id="gs">Getting started</h2>
+      <div class="steps">
+        <div class="step"><span class="n">1</span><p><strong>Install</strong> with the command above, or from source with <code>just build</code>.</p></div>
+        <div class="step"><span class="n">2</span><p><strong>Run <code>zettaw</code></strong> and sign in with the device-code flow.</p></div>
+        <div class="step"><span class="n">3</span><p><strong>Pick an agent</strong> in the agents tab and hit enter. It launches pointed at zettaw.</p></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="row">
+      <a href="https://github.com/zettawlab/aicli">GitHub</a>
+      <a href="https://github.com/zettawlab/aicli/releases">Releases</a>
+      <a href="https://zettaw.ai">zettaw.ai</a>
+      <a href="https://github.com/zettawlab/aicli/blob/main/LICENSE">License</a>
+    </div>
+  </footer>
+
+</div>
+
+<script defer>
+  const btn = document.getElementById('copy');
+  const cmd = document.getElementById('cmd');
+  btn.addEventListener('click', () => {
+    const text = 'curl -fsSL https://cli.zettaw.ai/install.sh | sh';
+    const done = () => {
+      btn.textContent = 'copied';
+      btn.classList.add('copied');
+      setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('copied'); }, 2000);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => { fallback(); });
+    } else {
+      fallback();
+    }
+    function fallback() {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'absolute';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+  });
+</script>
+</body>
+</html>
