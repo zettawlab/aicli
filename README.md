@@ -2,7 +2,7 @@
 
 <img src=".github/assets/banner.png" alt="zettaw.ai" width="564">
 
-# zettaw code
+# zettaw aicli
 
 [![release](https://img.shields.io/github/v/release/zettawlab/aicli?logo=github)](https://github.com/zettawlab/aicli/releases)
 [![license](https://img.shields.io/github/license/zettawlab/aicli)](LICENSE)
