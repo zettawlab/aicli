@@ -748,10 +748,15 @@ func (a *App) viewSidebarLayout(inner int) string {
 	}
 	h := a.paneHeight()
 
+	right := lipgloss.NewStyle().Width(contentW).Render(wrapLines(a.viewContent(), contentW))
+	// a tab with more rows than the pane grows it, so the sidebar keeps its
+	// border down to the bottom instead of ending part-way down the content
+	if n := strings.Count(right, "\n") + 1; n > h {
+		h = n
+	}
+
 	left := lipgloss.NewStyle().Height(h).Render(a.viewSidebar())
 	left = SidebarPane.Render(left)
-
-	right := lipgloss.NewStyle().Width(contentW).Render(wrapLines(a.viewContent(), contentW))
 
 	joined := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 
@@ -833,7 +838,7 @@ func (a *App) footerHint() string {
 		return DimStyle.Render("s show/hide · c copy key · r refresh · ← menu")
 	}
 	if a.state == viewLoggedIn && a.tab == tabAgents && a.focus {
-		return DimStyle.Render("↑ ↓ select · enter launch · e copy env · c copy install · ← menu")
+		return DimStyle.Render("↑ ↓ select · enter launch · c copy install · ← menu")
 	}
 	if a.state == viewLoggedIn && a.tab == tabModels && a.focus {
 		return DimStyle.Render("↑ ↓ select · enter choose · r refresh · ← menu")

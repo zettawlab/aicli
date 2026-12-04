@@ -1,7 +1,6 @@
 // keys_ui.go is the api key tab: the one API key this device uses for
 // agents launched from the CLI. The key is created at login and rotated
-// automatically; the tab shows it (masked until revealed), its status, and
-// the proxy settings to use it with other tools.
+// automatically; the tab shows it (masked until revealed) and its status.
 package tui
 
 import (
@@ -108,8 +107,7 @@ func (a *App) viewKeys() string {
 	row("expires", DimStyle.Render(dk.ExpiresAt.Local().Format("2006-01-02")+
 		" · renews automatically"))
 
-	b.WriteString("\n" + DimStyle.Render("one key per device, created at login · logout deletes it") + "\n")
-	b.WriteString(DimStyle.Render("env vars for running agents by hand are in the agents tab"))
+	b.WriteString("\n" + DimStyle.Render("one key per device, created at login · logout deletes it"))
 	if ks.loading {
 		b.WriteString("\n" + DimStyle.Render("refreshing…"))
 	}

@@ -1,6 +1,7 @@
-// agents_ui.go is the agents tab: the supported coding agents, whether each
-// is installed, and launch readiness (proxy, device key, model). Enter on an
-// installed agent quits the TUI and main launches it in this terminal.
+// agents_ui.go is the agents tab: the supported coding agents, and the
+// details of the selected one (description, endpoint, model, launch
+// readiness). Enter on an installed agent quits the TUI and main launches it
+// in this terminal.
 package tui
 
 import (
@@ -30,6 +31,10 @@ func (a *App) agentsKey(key string) (bool, tea.Cmd) {
 		if !ag.Installed() {
 			return true, a.flash(ag.Name+" is not installed — "+ag.Install, true)
 		}
+		// agents with no default the proxy serves can't be launched model-less
+		if ag.NeedsModel && a.modelName() == "" {
+			return true, a.flash("choose a model first — open the models tab", true)
+		}
 		// launching hands the terminal to another program: quit, main runs
 		// the agent after the TUI tears down
 		a.launchAgent = ag.ID
@@ -40,17 +45,13 @@ func (a *App) agentsKey(key string) (bool, tea.Cmd) {
 			return true, nil
 		}
 		return true, a.copyFlash(ag.Install, "install command")
-	case "e":
-		dk := a.auth.DeviceKey()
-		if dk == nil {
-			return true, a.flash("no api key on this device yet — open the api key tab", true)
-		}
-		return true, a.copyFlash(a.agentEnv(&agents.All[a.agentSel], dk.Key), "env vars")
 	}
 	return false, nil
 }
 
-// viewAgents renders the agents tab.
+// viewAgents renders the agents tab: one line per agent, then the details
+// of the selected one. It is kept short on purpose: the pane has a fixed
+// number of rows, and taller content pushes the top of the box off-screen.
 func (a *App) viewAgents() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render("agents"))
@@ -72,14 +73,25 @@ func (a *App) viewAgents() string {
 			name = CodeStyle.Render(pad(ag.Name, colName))
 		}
 		fmt.Fprintf(&b, "%s%s  %s\n", cursor, name, status)
-		fmt.Fprintf(&b, "    %s\n", DimStyle.Render(ag.Description))
-		if i == a.agentSel && !ag.Installed() {
-			fmt.Fprintf(&b, "    %s %s\n", DimStyle.Render("install:"), CodeStyle.Render(ag.Install))
-		}
 	}
 
-	// launch readiness, shared by every agent
-	b.WriteString("\n  " + TitleStyle.Render("routing") + "\n")
+	sel := &agents.All[a.agentSel]
+
+	// details of the selected agent
+	b.WriteString("\n  " + DimStyle.Render(sel.Description) + "\n")
+	if !sel.Installed() {
+		kv(&b, "install", CodeStyle.Render(sel.Install))
+	}
+	// the proxy forwards without translating, so the model must be served
+	// on the endpoint this agent talks to
+	kv(&b, "endpoint", CodeStyle.Render(sel.Wire))
+	model := DimStyle.Render("agent's default")
+	if n := a.modelName(); n != "" {
+		model = CodeStyle.Render(n) + DimStyle.Render(" · change in models")
+	} else if sel.NeedsModel {
+		model = WarnStyle.Render("none — choose in models")
+	}
+	kv(&b, "model", model)
 	proxy := DimStyle.Render("checking…")
 	if a.proxy != nil {
 		proxy = ErrorStyle.Render("● unreachable")
@@ -93,50 +105,20 @@ func (a *App) viewAgents() string {
 		key = SuccessStyle.Render("● ready") + DimStyle.Render(" "+maskKey(dk.Key))
 	}
 	kv(&b, "api key", key)
-	model := DimStyle.Render("agent's default")
-	if n := a.modelName(); n != "" {
-		model = CodeStyle.Render(n) + DimStyle.Render(" · change in models")
-	}
-	kv(&b, "model", model)
 
-	// the same settings as shell exports, for running the agent by hand
-	sel := &agents.All[a.agentSel]
-	shown := "<api key>"
-	if dk := a.auth.DeviceKey(); dk != nil {
-		shown = maskKey(dk.Key)
-	}
-	b.WriteString("\n  " + TitleStyle.Render("run "+sel.Name+" by hand") + DimStyle.Render("  e copies with the real key") + "\n")
-	for _, line := range strings.Split(a.agentEnv(sel, shown), "\n") {
-		b.WriteString("  " + CodeStyle.Render(line) + "\n")
-	}
-
-	b.WriteString("\n" + DimStyle.Render("enter launches the agent in this terminal, routed through zettaw"))
+	b.WriteString("\n" + DimStyle.Render("enter launches "+sel.Name+" in this terminal, routed through zettaw"))
 	return b.String()
-}
-
-// agentEnv is the export block routing ag through the proxy with key and
-// the chosen model.
-func (a *App) agentEnv(ag *agents.Agent, key string) string {
-	var lines []string
-	l := a.LaunchSettings()
-	l.APIKey = key
-	for _, kv := range ag.Env(l) {
-		if strings.HasSuffix(kv, "=") {
-			continue // blank-outs only matter when launched from here
-		}
-		lines = append(lines, "export "+kv)
-	}
-	return strings.Join(lines, "\n")
 }
 
 // LaunchSettings is what the chosen agent runs with: the proxy, and the
 // model shown in the agents tab (saved choice, else the default) with its
-// catalog context window. APIKey is left for the caller to fill.
+// catalog limits. APIKey is left for the caller to fill.
 func (a *App) LaunchSettings() agents.Launch {
 	l := agents.Launch{ProxyURL: a.auth.ProxyURL(), Model: a.modelName()}
 	for _, m := range a.models {
 		if m.ID == l.Model {
 			l.ContextWindow = m.ContextWindow
+			l.MaxOutputTokens = m.MaxOutputTokens
 			break
 		}
 	}
