@@ -4,7 +4,7 @@
 # its sha256 against checksums.txt, and installs it to /usr/local/bin.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/zettawlab/aicli/main/install.sh | sh
+#   curl -fsSL https://cli.zettaw.ai/install.sh | sh
 #
 # Overrides:
 #   ZETTAW_INSTALL_DIR   install directory (default /usr/local/bin)

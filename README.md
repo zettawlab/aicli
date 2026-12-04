@@ -15,7 +15,7 @@ CLI for [zettaw.ai](https://zettaw.ai) — the ai credit layer for your coding a
 ## quick install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zettawlab/aicli/main/install.sh | sh
+curl -fsSL https://cli.zettaw.ai/install.sh | sh
 ```
 
 ## what it does
@@ -31,13 +31,13 @@ Single-box TUI (Bubble Tea): banner up top, vertical option list, content below.
 
 ## install
 
-One-line installer (macOS / Linux) — downloads the latest released binary, verifies its checksum, installs to `/usr/local/bin`:
+One-line installer (macOS / Linux) — downloads the latest released binary, verifies its checksum, installs to `/usr/local/bin`. Docs live at [cli.zettaw.ai](https://cli.zettaw.ai):
 
-    curl -fsSL https://raw.githubusercontent.com/zettawlab/aicli/main/install.sh | sh
+    curl -fsSL https://cli.zettaw.ai/install.sh | sh
 
 Override the install dir or pin a version:
 
-    curl -fsSL https://raw.githubusercontent.com/zettawlab/aicli/main/install.sh | ZETTAW_INSTALL_DIR=~/.local/bin ZETTAW_VERSION=v1.1.2 sh
+    curl -fsSL https://cli.zettaw.ai/install.sh | ZETTAW_INSTALL_DIR=~/.local/bin ZETTAW_VERSION=v1.1.2 sh
 
 With [Go](https://go.dev) 1.26+:
 
