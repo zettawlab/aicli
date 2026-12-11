@@ -240,6 +240,91 @@
   footer .row { display: flex; gap: 22px; flex-wrap: wrap; }
   footer a { color: var(--dim); }
 
+  /* TUI card, ported from the CLI section on zettaw.ai */
+  .demo { margin: 72px 0 0; }
+  .term {
+    container-type: inline-size;
+    --mint: #43F2B5; --b300: #6FD2C5; --subtle: #838F8D; --cell-off: #515E5C;
+    background: #181818;
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 16px;
+    padding: 24px;
+    font-family: var(--mono);
+    color: var(--subtle);
+    overflow: hidden;
+  }
+  .term .lights { display: flex; gap: 8px; }
+  .term .lights span { width: 12px; height: 12px; border-radius: 50%; }
+  .term .tbanner {
+    margin: 24px 0 0; color: var(--teal); white-space: pre; line-height: 1;
+    font-size: min(2.5rem, 1.66667 * round(down, 2.94cqw, 1px));
+  }
+  @supports not (font-size: round(down, 1px, 1px)) { .term .tbanner { font-size: 2.9cqw; } }
+  .term .tag { margin: 24px 0 0; font-size: .875rem; }
+  .term .body {
+    display: grid; grid-template-columns: 9.5rem minmax(0, 1fr);
+    margin-top: 24px; border-top: 1px solid rgba(255,255,255,.1);
+  }
+  .term .menu { list-style: none; margin: 0; padding: 20px 24px 0 0; border-right: 1px solid rgba(255,255,255,.1); font-size: .875rem; }
+  .term .item {
+    font: inherit; color: var(--subtle); background: none; border: 0;
+    display: inline-block; position: relative; isolation: isolate;
+    padding: 2px 8px; text-align: left;
+  }
+  .term .item::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 2px; }
+  .term button.item { cursor: pointer; }
+  .term .item[aria-pressed="true"], .term .menu button.item:hover { color: #0B1F1C; font-weight: 600; }
+  .term .item[aria-pressed="true"]::before, .term .menu button.item:hover::before { background: var(--teal); }
+  .term .menu:has(button.item:hover) .item[aria-pressed="true"]:not(:hover) { color: var(--mint); font-weight: 400; }
+  .term .menu:has(button.item:hover) .item[aria-pressed="true"]:not(:hover)::before { background: none; }
+  .term .panel { padding: 20px 0 0 24px; font-size: .875rem; min-width: 0; }
+  .term .panel p { margin: 0; }
+  .term .h { color: var(--b300); font-weight: 600; }
+  .term .mint { color: var(--mint); font-weight: 600; }
+  .term .ok { color: #3DDC84; }
+  .term .warn { color: #FBBF24; }
+  .term .fg { color: #fff; }
+  .term .mt { margin-top: 16px !important; }
+  .term .row { display: flex; flex-wrap: wrap; align-items: center; }
+  .term .lbl { flex: none; width: 14ch; padding-left: 2ch; display: inline-block; }
+  .term .pct { width: 6ch; flex: none; text-align: right; }
+  .term .aside { margin-left: 2ch; }
+  .term .cells {
+    flex: none; display: inline-block; height: .7em;
+    width: calc(var(--slots) * 1ch);
+    background: repeating-linear-gradient(to right, var(--cell-off) 0 calc(1ch - .16em), transparent calc(1ch - .16em) 1ch);
+  }
+  .term .cells i {
+    display: block; height: 100%;
+    width: calc(var(--cells) * 1ch);
+    background: repeating-linear-gradient(to right, var(--mint) 0 calc(1ch - .16em), transparent calc(1ch - .16em) 1ch);
+  }
+  .term .cells.brand i { background: repeating-linear-gradient(to right, var(--b300) 0 calc(1ch - .16em), transparent calc(1ch - .16em) 1ch); }
+  .term table { border-collapse: collapse; }
+  .term th { font-weight: 400; text-align: left; padding: 0 2ch 0 0; }
+  .term td { padding: 0 2ch 0 0; white-space: nowrap; }
+  .term ul.list { list-style: none; margin: 0; padding: 0; }
+  .term ul.list li { display: flex; }
+  .term .caret { width: 2ch; flex: none; color: var(--teal); }
+  .term .name { width: 13ch; flex: none; }
+  .term .foot { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.1); font-size: .75rem; }
+  .demo figcaption { margin-top: 12px; color: var(--faint); font-size: .84rem; }
+  @media (prefers-reduced-motion: no-preference) {
+    .term .panel.anim .cells i { animation: cells-in .7s cubic-bezier(.22,1,.36,1) both; animation-delay: calc(var(--row, 0) * 90ms); }
+    @keyframes cells-in { from { width: 0; } }
+  }
+  @media (max-width: 700px) {
+    .term .hide-sm { display: none; }
+  }
+  @media (max-width: 600px) {
+    .term { padding: 16px; }
+    .term .body { grid-template-columns: 1fr; }
+    .term .menu { border-right: 0; padding: 12px 0 0; display: flex; flex-wrap: wrap; gap: 4px; }
+    .term .item { padding: 10px 8px; }
+    .term .panel { padding: 16px 0 0; border-top: 1px solid rgba(255,255,255,.1); margin-top: 12px; font-size: .75rem; }
+    .term .lbl { width: 12ch; }
+  }
+
   @media (max-width: 600px) {
     .wrap { padding: 0 16px; }
     .top nav { gap: 14px; }
@@ -298,6 +383,75 @@
       <span><a href="https://github.com/zettawlab/aicli/blob/main/LICENSE">AGPL-3.0</a></span>
     </div>
   </header>
+
+  <figure class="demo">
+    <div class="term" lang="en" translate="no">
+      <div class="lights" aria-hidden="true"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></div>
+      <pre class="tbanner" aria-hidden="true">▀▀█ █▀▀ ▀█▀ ▀█▀ █▀█ █   █   █▀█ ▀
+█▀▀ █▀   █   █  █▀█ █ █ █ ▄ █▀█ █
+▀▀▀ ▀▀▀  ▀   ▀  ▀ ▀ ▀▀▀▀▀ ▀ ▀ ▀ ▀</pre>
+      <p class="tag">connect your ai coding agents</p>
+      <div class="body">
+        <ul class="menu" aria-label="Tabs of the app shown in this picture">
+          <li><span class="item" aria-hidden="true">login</span></li>
+          <li><button type="button" class="item" data-tab="usage" aria-pressed="true" aria-controls="tp-usage">usage</button></li>
+          <li><button type="button" class="item" data-tab="models" aria-pressed="false" aria-controls="tp-models">models</button></li>
+          <li><span class="item" aria-hidden="true">api key</span></li>
+          <li><button type="button" class="item" data-tab="agents" aria-pressed="false" aria-controls="tp-agents">agents</button></li>
+          <li><button type="button" class="item" data-tab="cache" aria-pressed="false" aria-controls="tp-cache">cache</button></li>
+          <li><span class="item" aria-hidden="true">logout</span></li>
+          <li><span class="item" aria-hidden="true">quit</span></li>
+        </ul>
+        <div class="panels">
+          <div class="panel anim" id="tp-usage">
+            <p class="h">usage</p>
+            <p class="row"><span class="lbl">plan</span><span class="mint">Apex</span></p>
+            <p class="mt"><span class="lbl">windows</span></p>
+            <p class="row"><span class="lbl">rolling</span><span class="cells" style="--slots:20;--cells:2;--row:0"><i></i></span><span class="pct">12.4%</span><span class="aside hide-sm">resets in 4h 12m</span></p>
+            <p class="row"><span class="lbl">weekly</span><span class="cells" style="--slots:20;--cells:8;--row:1"><i></i></span><span class="pct">38.6%</span><span class="aside hide-sm">resets in 3d 4h</span></p>
+            <p class="row"><span class="lbl">monthly</span><span class="cells" style="--slots:20;--cells:4;--row:2"><i></i></span><span class="pct">21.3%</span><span class="aside hide-sm">resets in 12d</span></p>
+            <p class="mt">updated 14:05 · refreshes every minute</p>
+          </div>
+          <div class="panel" id="tp-models" hidden>
+            <p class="h">models</p>
+            <table>
+              <thead><tr><th scope="col">model</th><th scope="col" class="hide-sm">context</th><th scope="col">input</th><th scope="col">output</th><th scope="col" class="hide-sm"></th></tr></thead>
+              <tbody>
+                <tr><td class="mint">Claude Fable 5.2</td><td class="hide-sm">1.0M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:10;--row:0"><i></i></span></td></tr>
+                <tr><td class="mint">GPT-6.2 Astra</td><td class="hide-sm">1.1M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:10;--row:1"><i></i></span></td></tr>
+                <tr><td class="mint">Claude Opus 5.5</td><td class="hide-sm">1.0M</td><td class="fg">$4.00</td><td class="fg">$20.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:5;--row:2"><i></i></span></td></tr>
+                <tr><td class="mint">Gemini 4 Neon</td><td class="hide-sm">1.0M</td><td class="fg">$3.00</td><td class="fg">$15.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:4;--row:3"><i></i></span></td></tr>
+                <tr><td class="mint">GPT-6.2 Sol</td><td class="hide-sm">1.1M</td><td class="fg">$2.00</td><td class="fg">$10.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:3;--row:4"><i></i></span></td></tr>
+              </tbody>
+            </table>
+            <p class="mt">USD per 1M tokens · sorted priciest first · enter to choose</p>
+          </div>
+          <div class="panel" id="tp-agents" hidden>
+            <p class="h">agents</p>
+            <ul class="list">
+              <li><span class="caret" aria-hidden="true">▸</span><span class="name mint">Claude Code</span><span class="ok">● installed</span></li>
+              <li><span class="caret" aria-hidden="true"></span><span class="name mint">Codex CLI</span><span class="ok">● installed</span></li>
+              <li><span class="caret" aria-hidden="true"></span><span class="name mint">OpenCode</span><span class="ok">● installed</span></li>
+              <li><span class="caret" aria-hidden="true"></span><span class="name">Goose</span><span class="warn">○ not installed</span></li>
+            </ul>
+            <p class="mt" style="margin-left:2ch">Anthropic's agentic coding CLI</p>
+            <p class="row"><span class="lbl">endpoint</span><span class="mint">/v1/messages</span><span class="hide-sm">&nbsp;· Anthropic Messages</span></p>
+            <p class="mt">enter launches Claude Code<span class="hide-sm"> in this terminal,</span> routed through zettaw</p>
+          </div>
+          <div class="panel" id="tp-cache" hidden>
+            <p class="h">cache</p>
+            <p style="margin-left:2ch">rtk trims command output before agents read it</p>
+            <p class="row mt"><span class="lbl">rtk</span><span class="ok">● installed</span>&nbsp;0.42.4</p>
+            <p class="row"><span class="lbl">saved</span><span class="mint">38.8M tokens</span><span class="hide-sm">&nbsp;· 24,873 commands</span></p>
+            <p class="row"><span class="lbl">worth</span><span class="mint">≈ $310.40</span><span class="hide-sm">&nbsp;at claude-fable-5-2 input price</span></p>
+            <p class="row"><span class="lbl">compression</span><span class="cells brand" style="--slots:16;--cells:9;--row:0"><i></i></span><span class="aside"><span class="mint">57%</span> cut</span></p>
+          </div>
+        </div>
+      </div>
+      <p class="foot">↑ ↓ move · → open · ← menu · r refresh · q quit</p>
+    </div>
+    <figcaption>The zettaw TUI. Click a tab to switch views. Usage, install and rtk values are examples; model prices are real list prices.</figcaption>
+  </figure>
 
   <main>
     <section id="features" aria-labelledby="wh">
@@ -417,6 +571,17 @@
       fallback();
     }
   });
+
+  const termTabs = Array.from(document.querySelectorAll('.term .menu button.item'));
+  termTabs.forEach(b => b.addEventListener('click', () => {
+    termTabs.forEach(o => {
+      const on = o === b;
+      o.setAttribute('aria-pressed', on);
+      const p = document.getElementById(o.getAttribute('aria-controls'));
+      p.hidden = !on;
+      p.classList.toggle('anim', on);
+    });
+  }));
 
   // Keep the version current without a page edit per release; the static tag is the fallback.
   fetch('https://api.github.com/repos/zettawlab/aicli/releases/latest')
