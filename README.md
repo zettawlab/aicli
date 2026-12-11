@@ -35,6 +35,8 @@ One-line installer (macOS / Linux) — downloads the latest released binary, ver
 
     curl -fsSL https://cli.zettaw.ai/install.sh | sh
 
+Check the installed version with `zettaw --version`.
+
 Override the install dir or pin a version:
 
     curl -fsSL https://cli.zettaw.ai/install.sh | ZETTAW_INSTALL_DIR=~/.local/bin ZETTAW_VERSION=v1.1.2 sh

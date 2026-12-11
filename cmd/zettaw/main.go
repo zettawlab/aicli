@@ -15,9 +15,33 @@ import (
 	"github.com/zettawlab/aicli/internal/auth"
 	"github.com/zettawlab/aicli/internal/config"
 	"github.com/zettawlab/aicli/internal/tui"
+	"github.com/zettawlab/aicli/internal/version"
 )
 
+const usage = `zettaw — connect your ai coding agents to zettaw.ai
+
+Usage:
+  zettaw              open the interactive app
+  zettaw --version    print the version
+  zettaw --help       show this help
+`
+
 func main() {
+	// flags are handled before anything touches the network or terminal
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--version", "-v", "version":
+			fmt.Println(version.Long())
+			return
+		case "--help", "-h", "help":
+			fmt.Print(usage)
+			return
+		default:
+			fmt.Fprintf(os.Stderr, "zettaw: unknown argument %q\n\n%s", os.Args[1], usage)
+			os.Exit(2)
+		}
+	}
+
 	cfg := config.Load()
 
 	ctx := context.Background()

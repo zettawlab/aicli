@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/zettawlab/aicli/internal/version"
 )
 
 const (
@@ -37,6 +39,8 @@ func (a *App) viewSidebar() string {
 	var b strings.Builder
 
 	b.WriteString(BannerStyle.Render("zettaw aicli") + "\n")
+	// version here too: the heading with it hides on short terminals
+	b.WriteString(DimStyle.Render(version.Short()) + "\n")
 
 	b.WriteString("\n\n")
 	// menu items two-space indented; the highlighted one gets the active

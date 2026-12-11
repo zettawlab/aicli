@@ -5,9 +5,9 @@
 version   := `git describe --tags --always --dirty 2>/dev/null || echo dev`
 commit    := `git rev-parse --short HEAD 2>/dev/null || echo unknown`
 buildtime := `date -u +%Y-%m-%dT%H:%M:%SZ`
-ldflags   := "-X github.com/zettawlab/code/internal/version.Version=" + version + \
-             " -X github.com/zettawlab/code/internal/version.Commit=" + commit + \
-             " -X github.com/zettawlab/code/internal/version.BuildTime=" + buildtime
+ldflags   := "-X github.com/zettawlab/aicli/internal/version.Version=" + version + \
+             " -X github.com/zettawlab/aicli/internal/version.Commit=" + commit + \
+             " -X github.com/zettawlab/aicli/internal/version.BuildTime=" + buildtime
 
 # First version used when no git tags exist yet (format: vMAJOR.MINOR.PATCH).
 first-version := "v0.0.0"

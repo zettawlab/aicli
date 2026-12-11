@@ -712,7 +712,7 @@ func (a *App) View() string {
 	b.WriteString("\n\n")
 	b.WriteString(DimStyle.Render(Tagline + " — "))
 	b.WriteString(CodeStyle.Render("zettaw.ai"))
-	b.WriteString(DimStyle.Render(" · v" + version.Version))
+	b.WriteString(DimStyle.Render(" · " + version.Short()))
 	b.WriteString("\n")
 	// proxy availability line
 	b.WriteString(DimStyle.Render("proxy "))
@@ -787,7 +787,7 @@ func (a *App) viewSidebarLayout(inner int) string {
 		b.WriteString(BannerStyle.Render(Banner))
 		b.WriteString("\n\n")
 		b.WriteString(DimStyle.Render(Tagline+" — ") + CodeStyle.Render("zettaw.ai") +
-			DimStyle.Render(" · v"+version.Version))
+			DimStyle.Render(" · "+version.Short()))
 		b.WriteString("\n")
 		// second header line: chosen model + proxy health
 		b.WriteString(a.headerMetaLine(inner))
