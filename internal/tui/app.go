@@ -34,13 +34,14 @@ type App struct {
 	usage        *auth.Usage
 	credit       *auth.Credit
 	models       []auth.Model
-	modelSel     int    // highlighted model row in the models table
-	chosen       string // selected model name (persisted preference)
-	usageErr     string // last usage/credit fetch error, "" when fine
-	modelsErr    string // last model catalog fetch error
-	refreshing   bool   // a dashboard fetch is in flight
-	refreshGen   int    // generation of the auto-refresh tick loop
-	notice       string // transient footer notice
+	history      *auth.UsageHistory // daily usage for the chart; nil until loaded
+	modelSel     int                // highlighted model row in the models table
+	chosen       string             // selected model name (persisted preference)
+	usageErr     string             // last usage/credit fetch error, "" when fine
+	modelsErr    string             // last model catalog fetch error
+	refreshing   bool               // a dashboard fetch is in flight
+	refreshGen   int                // generation of the auto-refresh tick loop
+	notice       string             // transient footer notice
 	noticeErr    bool
 	noticeGen    int
 	settingsPath string // where the chosen model persists
@@ -121,6 +122,7 @@ type (
 		usage     *auth.Usage
 		credit    *auth.Credit
 		models    []auth.Model
+		history   *auth.UsageHistory
 		usageErr  error
 		modelsErr error
 	}
@@ -401,6 +403,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.credit != nil {
 			a.credit = m.credit
 		}
+		if m.history != nil {
+			a.history = m.history
+		}
 		if m.models != nil {
 			a.models = m.models
 			a.migrateChosen()
@@ -480,6 +485,7 @@ func (a *App) resetSession() {
 	a.user = nil
 	a.usage = nil
 	a.credit = nil
+	a.history = nil
 	a.models = nil
 	a.keys = nil
 	a.state = viewLoggedOut
@@ -627,11 +633,13 @@ func (a *App) fetchUsageCmd() tea.Cmd {
 		usage, usageErr := a.auth.FetchUsage(ctx)
 		credit, creditErr := a.auth.FetchCredit(ctx)
 		models, modelsErr := a.auth.FetchModels(ctx)
+		// the chart is extra: its failure keeps the last series, no error
+		history, _ := a.auth.FetchUsageHistory(ctx, localTZ())
 		if usageErr == nil {
 			usageErr = creditErr
 		}
 		return usageLoadedMsg{user: ui, usage: usage, credit: credit, models: models,
-			usageErr: usageErr, modelsErr: modelsErr}
+			history: history, usageErr: usageErr, modelsErr: modelsErr}
 	}
 }
 
@@ -1159,6 +1167,7 @@ func (a *App) viewUsage() string {
 
 	// footer: freshness, refresh state, last error (data above is kept)
 	b.WriteString("\n")
+	chartAt := b.Len() // the chart goes above the footer, if it fits
 	switch {
 	case a.refreshing:
 		b.WriteString(DimStyle.Render("refreshing…"))
@@ -1168,7 +1177,20 @@ func (a *App) viewUsage() string {
 		b.WriteString(DimStyle.Render("updated " + a.usage.AsOf.Local().Format("15:04") +
 			" · refreshes every minute"))
 	}
-	return b.String()
+	out := b.String()
+	// like the cache chart: only when it fits, a too-tall pane pushes the
+	// top of the box off-screen
+	if days := chartDaysFor(a.contentWidth()); a.history != nil && days > 0 &&
+		strings.Count(out, "\n")+1+chartHeight+1 <= a.paneHeight() {
+		now := time.Now()
+		chart := viewDailyChart(dailyChart{
+			vals:  historySeries(a.history, days, now),
+			unit:  "tokens",
+			empty: fmt.Sprintf("no requests in the last %d days", days),
+		}, now)
+		out = out[:chartAt] + chart + "\n" + out[chartAt:]
+	}
+	return out
 }
 
 func (a *App) viewModels() string {

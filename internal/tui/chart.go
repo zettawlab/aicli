@@ -6,9 +6,11 @@ package tui
 import (
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/zettawlab/aicli/internal/auth"
 	"github.com/zettawlab/aicli/internal/rtk"
 )
 
@@ -176,4 +178,42 @@ func viewSavingsChart(s *rtk.Savings, today time.Time, days int) string {
 		unit:  "saved",
 		empty: "nothing saved lately — agents aren't using rtk",
 	}, today)
+}
+
+// historySeries is tokens per local day for the last n days ending today,
+// oldest first, from the server's daily buckets; days without a bucket are 0.
+func historySeries(h *auth.UsageHistory, n int, today time.Time) []int64 {
+	byDay := make(map[string]int64, len(h.Data))
+	for _, b := range h.Data {
+		// buckets are aligned to local midnight (tz=localTZ), so the start
+		// instant in local time names the day
+		byDay[b.From.In(today.Location()).Format("2006-01-02")] += b.Tokens()
+	}
+	out := make([]int64, n)
+	for i := range n {
+		out[i] = byDay[today.AddDate(0, 0, i-(n-1)).Format("2006-01-02")]
+	}
+	return out
+}
+
+// localTZ is this machine's IANA time zone name, so server buckets line up
+// with local days; "" (server default, UTC) when it can't be determined.
+func localTZ() string {
+	if tz := os.Getenv("TZ"); tz != "" && !strings.HasPrefix(tz, ":") {
+		if _, err := time.LoadLocation(tz); err == nil {
+			return tz
+		}
+	}
+	if name := time.Local.String(); name != "Local" && name != "" {
+		return name
+	}
+	// macOS and most Linux: /etc/localtime → …/zoneinfo/Area/City
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, after, ok := strings.Cut(target, "zoneinfo/"); ok {
+			if _, err := time.LoadLocation(after); err == nil {
+				return after
+			}
+		}
+	}
+	return ""
 }

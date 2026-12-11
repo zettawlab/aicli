@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zettawlab/aicli/internal/auth"
 	"github.com/zettawlab/aicli/internal/rtk"
 )
 
@@ -75,5 +76,23 @@ func TestSavingsChartSkipsWithoutDaily(t *testing.T) {
 	s := &rtk.Savings{Daily: []rtk.Day{}}
 	if !strings.Contains(plain(viewSavingsChart(s, time.Now(), 30)), "nothing saved lately") {
 		t.Fatal("empty window should explain itself")
+	}
+}
+
+func TestHistorySeriesLocalDays(t *testing.T) {
+	loc := time.FixedZone("UTC+3:30", 3*3600+1800)
+	today := time.Date(2026, 12, 11, 15, 0, 0, 0, loc)
+	// buckets start at local midnight, i.e. 20:30 UTC the previous day
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, loc).UTC() }
+	h := &auth.UsageHistory{Data: []auth.UsageBucket{
+		{From: day(9), InputTokens: 100, OutputTokens: 5},
+		{From: day(11), InputTokens: 7},
+	}}
+	got := historySeries(h, 3, today)
+	want := []int64{105, 0, 7}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("series = %v, want %v", got, want)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -141,6 +142,43 @@ func (c *Client) UpdateCreditSettings(ctx context.Context, in CreditUpdate) (*Cr
 		return nil, err
 	}
 	return &out, nil
+}
+
+// UsageBucket is one calendar-aligned slice of the usage time series.
+// InputTokens includes cache reads and writes.
+type UsageBucket struct {
+	From            time.Time `json:"from"`
+	To              time.Time `json:"to"`
+	Requests        int64     `json:"total_requests"`
+	InputTokens     int64     `json:"total_input_tokens"`
+	CacheReadTokens int64     `json:"total_cache_read_tokens"`
+	OutputTokens    int64     `json:"total_output_tokens"`
+}
+
+// Tokens is input plus output tokens.
+func (b UsageBucket) Tokens() int64 { return b.InputTokens + b.OutputTokens }
+
+// UsageHistory is the GET /v1/usage/history time series: one bucket per
+// interval over the period, oldest first, and their sum in Totals.
+type UsageHistory struct {
+	Interval string        `json:"interval"`
+	Timezone string        `json:"timezone"`
+	Totals   UsageBucket   `json:"totals"`
+	Data     []UsageBucket `json:"data"`
+}
+
+// FetchUsageHistory returns daily usage for the last 30 days, bucketed by
+// local calendar day in tz (an IANA name; "" means the server default, UTC).
+func (c *Client) FetchUsageHistory(ctx context.Context, tz string) (*UsageHistory, error) {
+	q := url.Values{"range": {"30d"}, "interval": {"day"}}
+	if tz != "" {
+		q.Set("tz", tz)
+	}
+	var h UsageHistory
+	if err := c.getJSON(ctx, "/v1/usage/history?"+q.Encode(), &h); err != nil {
+		return nil, fmt.Errorf("auth: usage history: %w", err)
+	}
+	return &h, nil
 }
 
 // Model is a model offered through zettaw with its pricing. ID is the

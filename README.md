@@ -21,7 +21,7 @@ curl -fsSL https://cli.zettaw.ai/install.sh | sh
 ## what it does
 
 - **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once. Login also creates this device's API key (`cli@<hostname>#<deviceid>`, 90-day expiry, rotated automatically), stored with the tokens
-- **usage** — credit balance, plan details, and the plan's rolling/weekly/monthly usage windows
+- **usage** — credit balance, plan details, the plan's rolling/weekly/monthly usage windows, and a daily token chart for the last 30 days
 - **models** — model catalog with input/output prices
 - **api key** — shows this device's key (masked, `s` to reveal), its status, last use, and expiry
 - **agents** — supported coding agents (Claude Code, Codex CLI, OpenCode, Goose) with install status; enter launches one against the zettaw proxy using this device's key
