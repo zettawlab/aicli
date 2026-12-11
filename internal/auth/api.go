@@ -179,13 +179,13 @@ func (c *Client) FetchModels(ctx context.Context) ([]Model, error) {
 // sendJSON sends an authenticated Console API request with an optional JSON
 // body (nil body omits Content-Type); callers own the response body.
 func (c *Client) sendJSON(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	access, err := c.AccessToken(ctx)
+	if err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
-	toks := c.toks
 	base := c.cfg.APIBaseURL
 	c.mu.Unlock()
-	if toks == nil || toks.AccessToken == "" {
-		return nil, ErrNotLoggedIn
-	}
 
 	var rdr io.Reader
 	if body != nil {
@@ -199,7 +199,7 @@ func (c *Client) sendJSON(ctx context.Context, method, path string, body any) (*
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+toks.AccessToken)
+	req.Header.Set("Authorization", "Bearer "+access)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

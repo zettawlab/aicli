@@ -33,9 +33,19 @@ type TokenSet struct {
 	DeviceKey *DeviceKey `json:"device_key,omitempty"`
 }
 
+// expirySkew treats a token as expired slightly early, so a request never
+// leaves with a token that lapses in flight.
+const expirySkew = 30 * time.Second
+
 // Expired reports whether the access token needs a refresh (or full login).
 func (t *TokenSet) Expired() bool {
-	return t == nil || t.AccessToken == "" || time.Now().After(t.Expiry)
+	return t == nil || t.AccessToken == "" || time.Now().Add(expirySkew).After(t.Expiry)
+}
+
+// CanRefresh reports whether a refresh token is available to renew the
+// access token without a new device login.
+func (t *TokenSet) CanRefresh() bool {
+	return t != nil && t.RefreshToken != ""
 }
 
 // UserInfo is the IdP profile of the logged-in user.
@@ -73,6 +83,9 @@ type Client struct {
 	disc discovery
 	mu   sync.Mutex
 	toks *TokenSet
+	// refreshMu serializes refresh grants: the IdP rotates refresh tokens,
+	// so two concurrent refreshes with the same token would race.
+	refreshMu sync.Mutex
 }
 
 // discovery captures the endpoints the CLI needs from the IdP document.
@@ -220,6 +233,99 @@ func (e *tokenError) Error() string {
 	return e.code
 }
 
+// ErrSessionExpired means the refresh token was rejected; a new device
+// login is required.
+var ErrSessionExpired = errors.New("auth: session expired, log in again")
+
+// AccessToken returns a valid access token, refreshing it first when it has
+// expired. Returns ErrNotLoggedIn without tokens and ErrSessionExpired when
+// the refresh token is no longer accepted.
+func (c *Client) AccessToken(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	toks := c.toks
+	c.mu.Unlock()
+	if toks == nil || toks.AccessToken == "" {
+		return "", ErrNotLoggedIn
+	}
+	if !toks.Expired() {
+		return toks.AccessToken, nil
+	}
+	if err := c.Refresh(ctx); err != nil {
+		return "", err
+	}
+	return c.Tokens().AccessToken, nil
+}
+
+// Refresh exchanges the refresh token for a new access token and persists
+// the result. A no-op when another caller already refreshed. An IdP
+// rejection (invalid_grant) yields ErrSessionExpired; network errors are
+// returned as is and leave the stored tokens untouched.
+func (c *Client) Refresh(ctx context.Context) error {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+
+	c.mu.Lock()
+	toks := c.toks
+	c.mu.Unlock()
+	if toks == nil || toks.AccessToken == "" {
+		return ErrNotLoggedIn
+	}
+	if !toks.Expired() {
+		return nil // refreshed by a concurrent caller
+	}
+	if !toks.CanRefresh() {
+		return ErrSessionExpired
+	}
+
+	vals := url.Values{
+		"client_id":     []string{c.cfg.ClientID},
+		"grant_type":    []string{"refresh_token"},
+		"refresh_token": []string{toks.RefreshToken},
+		// without resource the IdP returns an opaque token the API rejects
+		"resource": []string{c.cfg.Audience},
+	}
+	body, err := c.postForm(ctx, c.disc.TokenEndpoint, vals)
+	if err != nil {
+		var terr *tokenError
+		if errors.As(err, &terr) && (terr.code == "invalid_grant" || terr.code == "invalid_client") {
+			return ErrSessionExpired
+		}
+		return fmt.Errorf("auth: refresh: %w", err)
+	}
+	var raw struct {
+		TokenSet
+		ExpiresIn int `json:"expires_in"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return fmt.Errorf("auth: decoding refresh response: %w", err)
+	}
+	if raw.AccessToken == "" {
+		return errors.New("auth: refresh: response has no access token")
+	}
+	next := raw.TokenSet
+	next.Expiry = time.Now().Add(time.Duration(raw.ExpiresIn) * time.Second)
+	// the IdP may not rotate every field; keep what it didn't resend
+	if next.RefreshToken == "" {
+		next.RefreshToken = toks.RefreshToken
+	}
+	if next.IDToken == "" {
+		next.IDToken = toks.IDToken
+	}
+
+	c.mu.Lock()
+	if c.toks == nil {
+		c.mu.Unlock()
+		return ErrNotLoggedIn // logged out while refreshing
+	}
+	next.DeviceKey = c.toks.DeviceKey
+	c.toks = &next
+	c.mu.Unlock()
+	if err := c.Save(); err != nil {
+		return fmt.Errorf("auth: refreshed but failed to persist tokens: %w", err)
+	}
+	return nil
+}
+
 // Tokens returns the current in-memory TokenSet (nil when logged out).
 func (c *Client) Tokens() *TokenSet {
 	c.mu.Lock()
@@ -280,35 +386,27 @@ func (c *Client) Logout() error {
 	return nil
 }
 
-// UserInfo fetches the IdP profile for the current access token.
+// UserInfo returns the logged-in user's profile from the ID token. The
+// access token is bound to the API resource, so the IdP's userinfo endpoint
+// rejects it; the ID token carries the same profile claims. Its signature,
+// issuer and audience are verified; expiry is not, since the profile is only
+// displayed and refresh renews the ID token.
 func (c *Client) UserInfo(ctx context.Context) (*UserInfo, error) {
-	c.mu.Lock()
-	toks := c.toks
-	c.mu.Unlock()
-	if toks == nil || toks.AccessToken == "" {
-		return nil, errors.New("auth: not logged in")
+	if _, err := c.AccessToken(ctx); err != nil {
+		return nil, err // refreshes an expired session, renewing the ID token
 	}
-	endpoint := c.disc.UserinfoEndpoint
-	if endpoint == "" {
-		return nil, errors.New("auth: IdP does not advertise a userinfo endpoint")
+	toks := c.Tokens()
+	if toks == nil || toks.IDToken == "" {
+		return nil, errors.New("auth: no ID token; log in again")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	verifier := c.prov.Verifier(&oidc.Config{ClientID: c.cfg.ClientID, SkipExpiryCheck: true})
+	idt, err := verifier.Verify(ctx, toks.IDToken)
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+toks.AccessToken)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("auth: userinfo: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("auth: userinfo: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("auth: verifying ID token: %w", err)
 	}
 	var ui UserInfo
-	if err := json.NewDecoder(resp.Body).Decode(&ui); err != nil {
-		return nil, fmt.Errorf("auth: decoding userinfo: %w", err)
+	if err := idt.Claims(&ui); err != nil {
+		return nil, fmt.Errorf("auth: decoding ID token claims: %w", err)
 	}
 	return &ui, nil
 }

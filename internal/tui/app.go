@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -132,8 +133,8 @@ type (
 	}
 )
 
-// NewApp builds the root model. Persisted, unexpired tokens skip the login
-// flow; the app starts on the dashboard.
+// NewApp builds the root model. Persisted tokens that are unexpired or
+// refreshable skip the login flow; the app starts on the dashboard.
 func NewApp(a *auth.Client, openURL func(string) error, setPath string) *App {
 	app := &App{
 		auth:         a,
@@ -146,7 +147,9 @@ func NewApp(a *auth.Client, openURL func(string) error, setPath string) *App {
 	if s, err := config.LoadSettings(setPath); err == nil {
 		app.chosen = s.Model
 	}
-	if toks := a.Tokens(); toks != nil && !toks.Expired() {
+	// an expired access token with a refresh token is still a session: the
+	// first API call refreshes it, and a rejected refresh drops to login
+	if toks := a.Tokens(); toks != nil && (!toks.Expired() || toks.CanRefresh()) {
 		app.state = viewLoggedIn
 		app.sel = tabUsage
 		app.tab = tabUsage
@@ -342,6 +345,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(a.fetchUsageCmd(), a.startRefreshLoop())
 
 	case errMsg:
+		if errors.Is(m.err, auth.ErrSessionExpired) {
+			return a.sessionExpired()
+		}
 		if a.state == viewLoggedIn && a.tab == tabKeys && a.keys != nil {
 			// surface errors inside the api key tab
 			a.keys.err = m.err.Error()
@@ -369,6 +375,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case usageLoadedMsg:
 		a.refreshing = false
+		if errors.Is(m.usageErr, auth.ErrSessionExpired) || errors.Is(m.modelsErr, auth.ErrSessionExpired) {
+			return a.sessionExpired()
+		}
 		if m.user != nil {
 			a.user = m.user
 		}
@@ -436,24 +445,37 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case logoutDoneMsg:
-		a.user = nil
-		a.usage = nil
-		a.credit = nil
-		a.models = nil
-		a.keys = nil
-		a.state = viewLoggedOut
-		a.logoutConfirm = false
-		a.sel = tabLogin
-		a.tab = tabLogin
-		a.err = ""
-		a.usageErr, a.modelsErr = "", ""
-		a.refreshGen++ // stop the refresh loop
+		a.resetSession()
 		if m.err != nil {
 			return a, a.flash(m.err.Error(), true)
 		}
 		return a, a.flash("logged out", false)
 	}
 	return a, nil
+}
+
+// sessionExpired handles a rejected refresh token: clear the session and
+// show the login screen with the reason.
+func (a *App) sessionExpired() (tea.Model, tea.Cmd) {
+	a.resetSession()
+	a.err = auth.ErrSessionExpired.Error()
+	return a, nil
+}
+
+// resetSession clears account data and returns to the logged-out view.
+func (a *App) resetSession() {
+	a.user = nil
+	a.usage = nil
+	a.credit = nil
+	a.models = nil
+	a.keys = nil
+	a.state = viewLoggedOut
+	a.logoutConfirm = false
+	a.sel = tabLogin
+	a.tab = tabLogin
+	a.err = ""
+	a.usageErr, a.modelsErr = "", ""
+	a.refreshGen++ // stop the refresh loop
 }
 
 // quitWindow is how long a first q/esc stays armed awaiting confirmation.
