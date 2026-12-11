@@ -25,6 +25,7 @@ curl -fsSL https://cli.zettaw.ai/install.sh | sh
 - **models** — model catalog with input/output prices
 - **api key** — shows this device's key (masked, `s` to reveal), its status, last use, and expiry
 - **agents** — supported coding agents (Claude Code, Codex CLI, OpenCode, Goose) with install status; enter launches one against the zettaw proxy using this device's key
+- **cache** — [rtk](https://github.com/rtk-ai/rtk) results: tokens saved (with an estimate at the chosen model's input price) and which agents use it; enter on an agent previews what `rtk init` would change and asks `y/n` before applying
 - **logout** — deletes this device's key and clears the stored session
 
 Single-box TUI (Bubble Tea): banner up top, vertical option list, content below. Keys: `tab`/`↑↓` move · `enter` choose · `q` twice (or `ctrl+c`) quit.

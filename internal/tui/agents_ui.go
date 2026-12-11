@@ -105,6 +105,9 @@ func (a *App) viewAgents() string {
 		key = SuccessStyle.Render("● ready") + DimStyle.Render(" "+maskKey(dk.Key))
 	}
 	kv(&b, "api key", key)
+	if badge := a.rtkBadge(sel.ID); badge != "" {
+		kv(&b, "rtk", badge)
+	}
 
 	b.WriteString("\n" + DimStyle.Render("enter launches "+sel.Name+" in this terminal, routed through zettaw"))
 	return b.String()

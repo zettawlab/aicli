@@ -48,6 +48,7 @@ type App struct {
 	width        int
 	height       int
 	proxy        *auth.ProxyStatus
+	cache        cacheState
 
 	// loginStarted tracks that the user explicitly chose to log in, so the
 	// browser only opens on intent, never automatically.
@@ -86,6 +87,7 @@ const (
 	tabModels
 	tabKeys
 	tabAgents
+	tabCache
 	tabLogout
 	tabQuit
 )
@@ -143,6 +145,7 @@ func NewApp(a *auth.Client, openURL func(string) error, setPath string) *App {
 		sel:          tabLogin,
 		tab:          tabLogin,
 		settingsPath: setPath,
+		cache:        newCacheState(),
 	}
 	if s, err := config.LoadSettings(setPath); err == nil {
 		app.chosen = s.Model
@@ -163,7 +166,8 @@ const loginTimeout = 10 * time.Minute
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
-	cmds := []tea.Cmd{a.checkProxyCmd()}
+	// rtk is probed up front so the agents tab can show its state
+	cmds := []tea.Cmd{a.checkProxyCmd(), a.cacheStatusCmd()}
 	if a.state == viewLoggedIn {
 		// resumed session: load profile and dashboard data in the background
 		cmds = append(cmds, a.fetchUsageCmd(), a.startRefreshLoop())
@@ -218,6 +222,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// agents tab in focus: cursor + launch
 		if a.focus && a.state == viewLoggedIn && a.tab == tabAgents {
 			if handled, cmd := a.agentsKey(m.String()); handled {
+				return a, cmd
+			}
+		}
+		// cache tab in focus: rtk status, read-only
+		if a.focus && a.state == viewLoggedIn && a.tab == tabCache {
+			if handled, cmd := a.cacheKey(m.String()); handled {
 				return a, cmd
 			}
 		}
@@ -324,6 +334,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, a.fetchUsageCmd()
 			}
 		}
+
+	case cacheStatusMsg, cachePlanMsg, cacheSetupMsg:
+		return a, a.cacheUpdate(msg)
 
 	case loginStartedMsg:
 		a.state = viewPolling
@@ -761,13 +774,21 @@ func (a *App) View() string {
 	return Box.Render(b.String())
 }
 
+// contentWidth is the right pane's width in columns (the whole box inner
+// width on narrow terminals), for tabs that size graphics to fit.
+func (a *App) contentWidth() int {
+	inner := max(a.width-boxChrome, minInner)
+	if !a.useSidebar() {
+		return inner
+	}
+	// pane column minus the sidebar's border+pad
+	return max(inner-boxChrome-sidebarWidth, minContentW)
+}
+
 // viewSidebarLayout renders the wide-terminal two-pane view all inside one
 // big bordered box: centered heading, divider, panes, divider, footer.
 func (a *App) viewSidebarLayout(inner int) string {
-	contentW := inner - boxChrome - sidebarWidth // pane column minus the sidebar's border+pad
-	if contentW < minContentW {
-		contentW = minContentW
-	}
+	contentW := a.contentWidth()
 	h := a.paneHeight()
 
 	right := lipgloss.NewStyle().Width(contentW).Render(wrapLines(a.viewContent(), contentW))
@@ -861,6 +882,12 @@ func (a *App) footerHint() string {
 	}
 	if a.state == viewLoggedIn && a.tab == tabAgents && a.focus {
 		return DimStyle.Render("↑ ↓ select · enter launch · c copy install · ← menu")
+	}
+	if a.state == viewLoggedIn && a.tab == tabCache && a.focus {
+		if a.cache.plan != nil {
+			return DimStyle.Render("y apply · n cancel")
+		}
+		return DimStyle.Render("↑ ↓ select · enter set up · c copy command · r refresh · ← menu")
 	}
 	if a.state == viewLoggedIn && a.tab == tabModels && a.focus {
 		return DimStyle.Render("↑ ↓ select · enter choose · r refresh · ← menu")
@@ -968,6 +995,8 @@ func (a *App) viewTab() string {
 		return a.viewKeys()
 	case tabAgents:
 		return a.viewAgents()
+	case tabCache:
+		return a.viewCache()
 	case tabLogout:
 		return a.viewLogout()
 	case tabQuit:

@@ -31,3 +31,16 @@ func TestUsageBarClamps(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatTokens(t *testing.T) {
+	for n, want := range map[int64]string{950: "950", 12_345: "12.3K", 38_759_066: "38.8M", 2_100_000_000: "2.1B"} {
+		if got := formatTokens(n); got != want {
+			t.Errorf("formatTokens(%d) = %q, want %q", n, got, want)
+		}
+	}
+	for n, want := range map[int]string{7: "7", 999: "999", 24873: "24,873", 1234567: "1,234,567"} {
+		if got := formatCount(n); got != want {
+			t.Errorf("formatCount(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
