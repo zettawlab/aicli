@@ -1359,8 +1359,11 @@ func (a *App) modelName() string {
 	return ""
 }
 
-// dollar is a price amount with cents.
+// dollar is a price amount with cents; zero renders as "free".
 func dollar(n float64) string {
+	if n <= 0 {
+		return "free"
+	}
 	return fmt.Sprintf("$%.2f", n)
 }
 
