@@ -157,9 +157,9 @@ func TestFreeModels(t *testing.T) {
 	free.Pricing.InputPrice, free.Pricing.OutputPrice = &zero, &zero
 
 	holder := &App{usage: parseUsage(t, usageJSON("null")), models: []auth.Model{free}}
-	if !holder.modelAllowed(free) || holder.needsPlan(free) {
+	if holder.payer(free) != auth.PayerFree || holder.needsPlan(free) {
 		t.Error("a plan holder is refused a free model that no plan lists")
 	}
 	none := &App{usage: parseUsage(t, `{"plans":[],"credit":null}`), models: []auth.Model{free}}
-	wantIn(t, none.viewModels(), "free", "needs a plan")
+	wantIn(t, none.viewModels(), "free", "needs plan")
 }

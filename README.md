@@ -21,9 +21,9 @@ curl -fsSL https://cli.zettaw.ai/install.sh | sh
 ## what it does
 
 - **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once. Login also creates this device's API key (`cli@<hostname>#<deviceid>`, 90-day expiry, rotated automatically), stored with the tokens
-- **usage** — credit balance, how much of each plan's included usage is used and when the plan ends, and a daily token chart for the last 30 days
+- **usage** — credit balance, how much of each plan's included usage is used and when the plan ends, and a daily token chart for the last 30 days. `e` turns extra usage on or off (asks `y/n`): with it on, credit pays for what your plans cannot
 - **plans** — the plans you hold, with when each ends or renews, and the others on sale with price, length and models. Enter on a held plan turns auto-renew on or off (asks `y/n`); enter on another opens its checkout in the browser
-- **models** — model catalog with input/output prices
+- **models** — model catalog with input/output prices and what pays for each: a plan or credit. Any model can be chosen; for one outside your plans it offers to turn on extra usage
 - **api key** — shows this device's key (masked, `s` to reveal), its status, last use, and expiry
 - **agents** — supported coding agents (Claude Code, Codex CLI, OpenCode, Goose) with install status; enter launches one against the zettaw proxy using this device's key
 - **cache** — [rtk](https://github.com/rtk-ai/rtk) results: tokens saved (with an estimate at the chosen model's input price) and which agents use it; enter on an agent previews what `rtk init` would change and asks `y/n` before applying

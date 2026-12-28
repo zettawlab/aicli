@@ -53,6 +53,8 @@ type App struct {
 	height       int
 	proxy        *auth.ProxyStatus
 	cache        cacheState
+	askExtra     *bool // extra usage change awaiting "y": on or off
+	savingExtra  bool  // an extra usage change is in flight
 
 	// loginStarted tracks that the user explicitly chose to log in, so the
 	// browser only opens on intent, never automatically.
@@ -238,6 +240,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, cmd
 			}
 		}
+		if a.askExtra != nil {
+			if handled, cmd := a.extraKey(m.String()); handled {
+				return a, cmd
+			}
+		}
+		// usage tab in focus: extra usage switch
+		if a.focus && a.state == viewLoggedIn && a.tab == tabUsage {
+			if handled, cmd := a.usageKey(m.String()); handled {
+				return a, cmd
+			}
+		}
 		// plans tab in focus: cursor, auto-renew, buy
 		if a.focus && a.state == viewLoggedIn && a.tab == tabPlans {
 			if handled, cmd := a.plansKey(m.String()); handled {
@@ -270,24 +283,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return a, nil
 			case "enter":
-				// choose the highlighted model and persist the preference;
 				// the cursor indexes the price-sorted rows as rendered
-				sorted := sortedModels(a.models)
-				if i := a.modelSel; i < len(sorted) {
-					if !a.modelAllowed(sorted[i]) {
-						return a, a.flash(sorted[i].Name+" is not included in your plans", true)
-					}
-					a.chosen = sorted[i].ID
-					if a.settingsPath != "" {
-						if err := config.SaveSettings(a.settingsPath, config.Settings{Model: a.chosen}); err != nil {
-							return a, a.flash(err.Error(), true)
-						}
-					}
-					if a.needsPlan(sorted[i]) {
-						return a, a.flash("model set to "+sorted[i].Name+" — free once you have bought a plan", false)
-					}
-					return a, a.flash("model set to "+sorted[i].Name, false)
+				if sorted := sortedModels(a.models); a.modelSel < len(sorted) {
+					return a, a.chooseModel(sorted[a.modelSel])
 				}
+				return a, nil
 			}
 		}
 		switch m.String() {
@@ -365,6 +365,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case cacheStatusMsg, cachePlanMsg, cacheSetupMsg:
 		return a, a.cacheUpdate(msg)
+
+	case extraUsageMsg:
+		return a.extraUsageDone(m)
 
 	case autoRenewMsg:
 		return a.autoRenewDone(m)
@@ -519,6 +522,7 @@ func (a *App) resetSession() {
 	a.history = nil
 	a.models = nil
 	a.plans = plansState{}
+	a.askExtra, a.savingExtra = nil, false
 	a.keys = nil
 	a.state = viewLoggedOut
 	a.logoutConfirm = false
@@ -811,6 +815,15 @@ func (a *App) footerHint() string {
 		}
 		return DimStyle.Render("↑ ↓ select · enter set up · c copy command · r refresh · ← menu")
 	}
+	if a.state == viewLoggedIn && a.askExtra != nil {
+		return DimStyle.Render("y confirm · n cancel")
+	}
+	if a.state == viewLoggedIn && a.tab == tabUsage && a.focus && a.holdsPlan() && a.credit != nil {
+		if a.credit.ExtraUsage {
+			return DimStyle.Render("e turn extra usage off · r refresh · ← menu")
+		}
+		return DimStyle.Render("e turn extra usage on · r refresh · ← menu")
+	}
 	if a.state == viewLoggedIn && a.tab == tabPlans && a.focus {
 		return DimStyle.Render(a.plansHint())
 	}
@@ -1029,6 +1042,7 @@ func (a *App) viewUsage() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render("usage"))
 	b.WriteString("\n")
+	b.WriteString(a.viewExtraQuestion(a.contentWidth()))
 	if a.usage == nil && a.credit == nil {
 		if a.usageErr != "" {
 			b.WriteString(ErrorStyle.Render("couldn't load usage: "+a.usageErr) + "\n")
@@ -1058,7 +1072,7 @@ func (a *App) viewUsage() string {
 			kv(&b, "self-limit", limit)
 		}
 		if len(plans) > 0 {
-			extra := DimStyle.Render("off — requests stop when plans run out")
+			extra := DimStyle.Render("off — only your plans pay")
 			if c.ExtraUsage {
 				extra = "on" + DimStyle.Render(" — credit pays for what your plans cannot")
 			}
@@ -1143,21 +1157,26 @@ func (a *App) viewModels() string {
 		return b.String()
 	}
 
+	b.WriteString(a.viewExtraQuestion(a.contentWidth()))
 	if a.chosenGone() {
 		b.WriteString(WarnStyle.Render(a.chosen+" is no longer available — choose another") + "\n")
 	}
 
-	// rows sorted priciest first; columns: name | context | in | out | bar.
-	// Models outside the plan's allowed list are dimmed and can't be chosen.
+	// rows sorted priciest first; columns: name | context | in | out | what
+	// pays | bar, the bar only where it fits
 	sorted := sortedModels(a.models)
 	highest := sorted[0].TokenPrice()
+	w := a.contentWidth()
 
 	const colCtx, colPrice = 7, 8
 	colName := len("model")
 	for _, m := range sorted {
 		colName = max(colName, runewidth.StringWidth(m.Name))
 	}
-	colName = min(colName, 28)
+	// the other columns, their gaps and the row's markers
+	const others = 6 + 1 + colCtx + 1 + colPrice + 1 + colPrice + 1 + payerLabelW
+	colName = min(colName, 28, w-1-others)
+	showBar := colName+others+1+priceBarSlots < w
 
 	// the title, header and hint stay; the rows between them scroll
 	room := a.paneHeight() - strings.Count(b.String(), "\n") - 2
@@ -1170,7 +1189,6 @@ func (a *App) viewModels() string {
 		DimStyle.Render(pad("input", colPrice)), DimStyle.Render(pad("output", colPrice)))
 	for i := from; i < to; i++ {
 		m := sorted[i]
-		allowed := a.modelAllowed(m)
 		marker := DimStyle.Render("○ ")
 		if m.ID == a.modelName() {
 			marker = SuccessStyle.Render("● ")
@@ -1184,13 +1202,9 @@ func (a *App) viewModels() string {
 			name = runewidth.Truncate(name, colName, "…")
 		}
 		nameCell := CodeStyle.Render(pad(name, colName))
-		tail := priceBar(m.TokenPrice(), highest)
-		if a.needsPlan(m) {
-			tail = DimStyle.Render("needs a plan")
-		}
-		if !allowed {
-			nameCell = DimStyle.Render(pad(name, colName))
-			tail = DimStyle.Render("not in plan")
+		tail := a.payerLabel(m)
+		if showBar {
+			tail += " " + priceBar(m.TokenPrice(), highest)
 		}
 		fmt.Fprintf(&b, "  %s%s%s %s %s %s %s\n",
 			cursor, marker, nameCell,
@@ -1221,17 +1235,22 @@ func sortedModels(ms []auth.Model) []auth.Model {
 	return sorted
 }
 
-// modelAllowed reports whether the caller can use model m. Until usage has
-// loaded, every model counts as allowed.
-func (a *App) modelAllowed(m auth.Model) bool {
-	return a.usage == nil || a.usage.Allows(m)
+// payer is what pays for requests to m, payerUnknown until usage has loaded.
+func (a *App) payer(m auth.Model) auth.Payer {
+	if a.usage == nil {
+		return payerUnknown
+	}
+	return a.usage.PayerFor(m)
 }
+
+// payerUnknown is payer's answer until usage has loaded.
+const payerUnknown auth.Payer = -1
 
 // needsPlan reports whether m is a free model and the caller holds no plan.
 // The proxy serves free models only to users who hold a plan or paid for one
 // before, whatever their credit balance.
 func (a *App) needsPlan(m auth.Model) bool {
-	return m.IsFree() && a.usage != nil && len(a.usage.Plans) == 0
+	return m.IsFree() && a.usage != nil && !a.holdsPlan()
 }
 
 // pad left-aligns s into a n-wide plain chunk (visible width only; escape
@@ -1306,7 +1325,8 @@ func (a *App) chosenGone() bool {
 }
 
 // modelName returns the effective model: saved choice, else the priciest
-// model the plan allows once models are loaded, else empty. It is empty when
+// model a plan includes, else the priciest that credit pays for, so that
+// credit is not spent by default while a plan could pay; else empty. It is empty when
 // the saved model is gone from the catalog.
 func (a *App) modelName() string {
 	if a.chosenGone() {
@@ -1315,9 +1335,12 @@ func (a *App) modelName() string {
 	if a.chosen != "" {
 		return a.chosen
 	}
-	for _, m := range sortedModels(a.models) {
-		if a.modelAllowed(m) {
-			return m.ID
+	sorted := sortedModels(a.models)
+	for _, want := range []auth.Payer{payerUnknown, auth.PayerPlan, auth.PayerCredit, auth.PayerFree} {
+		for _, m := range sorted {
+			if a.payer(m) == want {
+				return m.ID
+			}
 		}
 	}
 	return ""
@@ -1339,11 +1362,14 @@ func priceCell(p *float64) string {
 	return dollar(*p)
 }
 
+// priceBarSlots is the width of a priceBar.
+const priceBarSlots = 10
+
 // priceBar renders a 10-slot bar scaled to max: filled slots as brand
 // cyan ▰, empty slots as dim ▱ — same height class, distinct by color and
 // glyph, so it reads correctly even where color is stripped.
 func priceBar(price, maxP float64) string {
-	const slots = 10
+	const slots = priceBarSlots
 	if price <= 0 || maxP <= 0 {
 		return DimStyle.Render(strings.Repeat("▱", slots))
 	}

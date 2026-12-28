@@ -60,22 +60,35 @@ type Usage struct {
 	AsOf   time.Time    `json:"as_of,omitzero"`
 }
 
-// Allows reports whether the caller can use model m: a held plan includes it,
-// credit can pay for it, or it is free, which a held plan opens even when the
-// plan does not list it. Without a plan the answer for a free model is not
-// known here (it takes having paid for a plan before), so it is allowed.
-func (u *Usage) Allows(m Model) bool {
-	if len(u.Plans) == 0 || u.Credit != nil || m.IsFree() {
-		return true
+// Payer is what pays for the caller's requests to a model.
+type Payer int
+
+const (
+	PayerNone   Payer = iota // nothing: the proxy refuses the request
+	PayerPlan                // a held plan includes the model
+	PayerCredit              // the credit balance, as far as it goes
+	PayerFree                // the model costs nothing
+)
+
+// PayerFor reports what pays for model m. Credit pays without a plan, and for
+// a plan holder who turned on extra usage; the server then sends u.Credit.
+// Free models are only for users who hold a plan or paid for one before, which
+// is not known here for a user without a plan.
+func (u *Usage) PayerFor(m Model) Payer {
+	if m.IsFree() {
+		return PayerFree
 	}
 	for _, p := range u.Plans {
 		for _, id := range p.AllowedModels {
 			if strings.EqualFold(id, m.ID) {
-				return true
+				return PayerPlan
 			}
 		}
 	}
-	return false
+	if len(u.Plans) == 0 || u.Credit != nil {
+		return PayerCredit
+	}
+	return PayerNone
 }
 
 // Credit is the credit state from GET /v1/credit: one-time grants minus

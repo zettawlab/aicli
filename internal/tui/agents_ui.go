@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/zettawlab/aicli/internal/agents"
+	"github.com/zettawlab/aicli/internal/auth"
 )
 
 // agentsKey routes a key press on the agents tab.
@@ -93,7 +94,19 @@ func (a *App) viewAgents() string {
 	kv(&b, "endpoint", CodeStyle.Render(sel.Wire))
 	model := DimStyle.Render("agent's default")
 	if n := a.modelName(); n != "" {
-		model = CodeStyle.Render(n) + DimStyle.Render(" · change in models")
+		model = CodeStyle.Render(n)
+		payer := payerUnknown
+		if m := a.chosenModel(); m != nil {
+			payer = a.payer(*m)
+		}
+		switch {
+		case payer == auth.PayerNone:
+			model += WarnStyle.Render(" · not in plan, extra usage is off")
+		case payer == auth.PayerCredit && a.credit != nil:
+			model += DimStyle.Render(" · uses credit, " + money(a.credit.Balance, a.credit.Currency) + " left")
+		default:
+			model += DimStyle.Render(" · change in models")
+		}
 	} else if a.chosenGone() {
 		model = WarnStyle.Render(a.chosen + " is gone — choose in models")
 	} else if sel.NeedsModel {

@@ -95,23 +95,24 @@ func TestViewUsageNoPlan(t *testing.T) {
 	}
 }
 
-func TestModelAllowed(t *testing.T) {
+func TestPayer(t *testing.T) {
 	credit := `{"currency":"USD","monthly_limit":null,"monthly_spent":null,"resets_at":null,"concurrency":{"current":0,"limit":10}}`
 	cases := []struct {
 		name  string
 		usage *auth.Usage
 		model string
-		want  bool
+		want  auth.Payer
 	}{
-		{"not loaded", nil, "gpt-5-6", true},
-		{"no plan", parseUsage(t, `{"plans":[],"credit":null}`), "gpt-5-6", true},
-		{"in the second plan", parseUsage(t, usageJSON("null")), "glm-5-4", true},
-		{"in no plan", parseUsage(t, usageJSON("null")), "gpt-5-6", false},
-		{"in no plan, extra usage on", parseUsage(t, usageJSON(credit)), "gpt-5-6", true},
+		{"not loaded", nil, "gpt-5-6", payerUnknown},
+		{"no plan", parseUsage(t, `{"plans":[],"credit":null}`), "gpt-5-6", auth.PayerCredit},
+		{"in the second plan", parseUsage(t, usageJSON("null")), "glm-5-4", auth.PayerPlan},
+		{"in no plan", parseUsage(t, usageJSON("null")), "gpt-5-6", auth.PayerNone},
+		{"in no plan, extra usage on", parseUsage(t, usageJSON(credit)), "gpt-5-6", auth.PayerCredit},
+		{"in a plan, extra usage on", parseUsage(t, usageJSON(credit)), "glm-5-4", auth.PayerPlan},
 	}
 	for _, c := range cases {
-		if got := (&App{usage: c.usage}).modelAllowed(auth.Model{ID: c.model}); got != c.want {
-			t.Errorf("%s: modelAllowed(%q) = %v, want %v", c.name, c.model, got, c.want)
+		if got := (&App{usage: c.usage}).payer(auth.Model{ID: c.model}); got != c.want {
+			t.Errorf("%s: payer(%q) = %v, want %v", c.name, c.model, got, c.want)
 		}
 	}
 }

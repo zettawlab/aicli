@@ -105,3 +105,24 @@ func TestAutoRenewQuestionIsNotCut(t *testing.T) {
 		wantIn(t, strings.ReplaceAll(a.viewPane(), "\n", " "), "Claude Lite?", "charged $12", "short now", "the plan ends.")
 	}
 }
+
+func TestExtraUsageQuestionFits(t *testing.T) {
+	a := fullApp(t)
+	on := true
+	a.askExtra, a.chosen = &on, "m-0"
+	for _, w := range []int{60, 80, 88, 100} {
+		for _, h := range []int{18, 24, 30} {
+			for _, tab := range []int{tabUsage, tabModels} {
+				a.width, a.height, a.tab, a.sel = w, h, tab, tab
+				if out := a.View(); lipgloss.Height(out) > h || lipgloss.Width(out) > w {
+					t.Errorf("%dx%d %s does not fit:\n%s", w, h, TabLabels[tab], out)
+				}
+				lines := a.paneLines()
+				if n := a.paneHeight(); len(lines) > n {
+					lines = lines[:n-1] // what shows without paging
+				}
+				wantIn(t, strings.Join(lines, " "), "turn extra usage on?", "no monthly limit.")
+			}
+		}
+	}
+}
