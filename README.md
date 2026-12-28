@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src=".github/assets/banner.png" alt="zettaw.ai" width="564">
-
 # zettaw aicli
 
 **The AI credit layer for your coding agents, in your terminal.**
