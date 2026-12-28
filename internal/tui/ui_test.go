@@ -110,7 +110,7 @@ func TestModelAllowed(t *testing.T) {
 		{"in no plan, extra usage on", parseUsage(t, usageJSON(credit)), "gpt-5-6", true},
 	}
 	for _, c := range cases {
-		if got := (&App{usage: c.usage}).modelAllowed(c.model); got != c.want {
+		if got := (&App{usage: c.usage}).modelAllowed(auth.Model{ID: c.model}); got != c.want {
 			t.Errorf("%s: modelAllowed(%q) = %v, want %v", c.name, c.model, got, c.want)
 		}
 	}

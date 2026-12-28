@@ -22,6 +22,7 @@ curl -fsSL https://cli.zettaw.ai/install.sh | sh
 
 - **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once. Login also creates this device's API key (`cli@<hostname>#<deviceid>`, 90-day expiry, rotated automatically), stored with the tokens
 - **usage** — credit balance, how much of each plan's included usage is used and when the plan ends, and a daily token chart for the last 30 days
+- **plans** — the plans you hold, with when each ends or renews, and the others on sale with price, length and models. Enter on a held plan turns auto-renew on or off (asks `y/n`); enter on another opens its checkout in the browser
 - **models** — model catalog with input/output prices
 - **api key** — shows this device's key (masked, `s` to reveal), its status, last use, and expiry
 - **agents** — supported coding agents (Claude Code, Codex CLI, OpenCode, Goose) with install status; enter launches one against the zettaw proxy using this device's key
@@ -72,6 +73,7 @@ Defaults are baked in; environment variables override for local development:
 | ------------------- | ---------------------------- |
 | `ZETTAW_API_URL`    | Console API base URL         |
 | `ZETTAW_PROXY_URL`  | Agent proxy base URL         |
+| `ZETTAW_CONSOLE_URL` | Web console (plan checkout) |
 | `ZETTAW_ISSUER`     | OIDC issuer URL              |
 | `ZETTAW_CLIENT_ID`  | OAuth client id              |
 | `ZETTAW_AUDIENCE`   | API resource indicator       |

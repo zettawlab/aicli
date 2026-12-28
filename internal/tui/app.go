@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/mattn/go-runewidth"
 
 	"github.com/zettawlab/aicli/internal/auth"
 	"github.com/zettawlab/aicli/internal/config"
-	"github.com/zettawlab/aicli/internal/version"
 )
 
 // App is the root Bubble Tea model: a single bordered box holding the
@@ -34,11 +34,13 @@ type App struct {
 	usage        *auth.Usage
 	credit       *auth.Credit
 	models       []auth.Model
+	plans        plansState
 	history      *auth.UsageHistory // daily usage for the chart; nil until loaded
 	modelSel     int                // highlighted model row in the models table
 	chosen       string             // selected model name (persisted preference)
 	usageErr     string             // last usage/credit fetch error, "" when fine
 	modelsErr    string             // last model catalog fetch error
+	modelsTried  bool               // the catalog fetch has finished, well or not
 	refreshing   bool               // a dashboard fetch is in flight
 	refreshGen   int                // generation of the auto-refresh tick loop
 	notice       string             // transient footer notice
@@ -46,6 +48,7 @@ type App struct {
 	noticeGen    int
 	settingsPath string // where the chosen model persists
 	keys         *keysState
+	scroll       int // rows the content pane is scrolled down, when it does not fit
 	width        int
 	height       int
 	proxy        *auth.ProxyStatus
@@ -85,6 +88,7 @@ const (
 const (
 	tabLogin = iota
 	tabUsage
+	tabPlans
 	tabModels
 	tabKeys
 	tabAgents
@@ -122,9 +126,12 @@ type (
 		usage     *auth.Usage
 		credit    *auth.Credit
 		models    []auth.Model
+		plans     []auth.Plan
+		subs      []auth.Subscription
 		history   *auth.UsageHistory
 		usageErr  error
 		modelsErr error
+		plansErr  error
 	}
 	// usageTickMsg drives the periodic dashboard refresh; gen ties it to
 	// the loop that scheduled it so a re-login never runs two loops.
@@ -214,10 +221,26 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k := m.String(); k != "q" && k != "esc" {
 			a.quitArmed = false
 		}
+		// paging works in every tab, also while one waits for a y/n answer
+		switch m.String() {
+		case "pgdown":
+			a.scrollPane(1)
+			return a, nil
+		case "pgup":
+			a.scrollPane(-1)
+			return a, nil
+		}
+		a.scroll = 0
 		// two-level nav: when the content pane has focus the focused tab
 		// owns the keys first; the keys tab handles form/list input
 		if a.focus && a.state == viewLoggedIn && a.keys != nil && a.tab == tabKeys {
 			if handled, cmd := a.keysKey(m.String()); handled {
+				return a, cmd
+			}
+		}
+		// plans tab in focus: cursor, auto-renew, buy
+		if a.focus && a.state == viewLoggedIn && a.tab == tabPlans {
+			if handled, cmd := a.plansKey(m.String()); handled {
 				return a, cmd
 			}
 		}
@@ -251,7 +274,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// the cursor indexes the price-sorted rows as rendered
 				sorted := sortedModels(a.models)
 				if i := a.modelSel; i < len(sorted) {
-					if !a.modelAllowed(sorted[i].ID) {
+					if !a.modelAllowed(sorted[i]) {
 						return a, a.flash(sorted[i].Name+" is not included in your plans", true)
 					}
 					a.chosen = sorted[i].ID
@@ -259,6 +282,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						if err := config.SaveSettings(a.settingsPath, config.Settings{Model: a.chosen}); err != nil {
 							return a, a.flash(err.Error(), true)
 						}
+					}
+					if a.needsPlan(sorted[i]) {
+						return a, a.flash("model set to "+sorted[i].Name+" — free once you have bought a plan", false)
 					}
 					return a, a.flash("model set to "+sorted[i].Name, false)
 				}
@@ -340,6 +366,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case cacheStatusMsg, cachePlanMsg, cacheSetupMsg:
 		return a, a.cacheUpdate(msg)
 
+	case autoRenewMsg:
+		return a.autoRenewDone(m)
+
 	case loginStartedMsg:
 		a.state = viewPolling
 		if a.login != nil {
@@ -403,6 +432,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.credit != nil {
 			a.credit = m.credit
 		}
+		a.plans.loaded(m.plans, m.subs, m.plansErr)
 		if m.history != nil {
 			a.history = m.history
 		}
@@ -410,6 +440,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.models = m.models
 			a.migrateChosen()
 		}
+		a.modelsTried = true
 		a.usageErr, a.modelsErr = "", ""
 		if m.usageErr != nil {
 			a.usageErr = m.usageErr.Error()
@@ -424,7 +455,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil // stale loop or logged out: let it die
 		}
 		next := a.usageTick()
-		if a.tab == tabUsage && !a.refreshing {
+		if (a.tab == tabUsage || a.tab == tabPlans) && !a.refreshing {
 			a.refreshing = true
 			return a, tea.Batch(a.fetchUsageCmd(), next)
 		}
@@ -487,6 +518,7 @@ func (a *App) resetSession() {
 	a.credit = nil
 	a.history = nil
 	a.models = nil
+	a.plans = plansState{}
 	a.keys = nil
 	a.state = viewLoggedOut
 	a.logoutConfirm = false
@@ -494,6 +526,7 @@ func (a *App) resetSession() {
 	a.tab = tabLogin
 	a.err = ""
 	a.usageErr, a.modelsErr = "", ""
+	a.modelsTried = false
 	a.refreshGen++ // stop the refresh loop
 }
 
@@ -622,28 +655,36 @@ func (a *App) logoutCmd() tea.Cmd {
 // logoutTimeout bounds the server-side key revocation at logout.
 const logoutTimeout = 5 * time.Second
 
-// fetchUsageCmd loads profile, usage windows, credit balance, and model
-// pricing in one background call; partial failures degrade to whatever is
+// fetchUsageCmd loads profile, usage, credit balance, model pricing, plans and
+// subscriptions in one background call; partial failures degrade to whatever is
 // present.
 func (a *App) fetchUsageCmd() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), dashboardTimeout)
 		defer cancel()
-		ui, _ := a.auth.UserInfo(ctx)
-		usage, usageErr := a.auth.FetchUsage(ctx)
-		credit, creditErr := a.auth.FetchCredit(ctx)
-		models, modelsErr := a.auth.FetchModels(ctx)
+		var m usageLoadedMsg
+		var creditErr, subsErr error
+		var wg sync.WaitGroup
+		wg.Go(func() { m.user, _ = a.auth.UserInfo(ctx) })
+		wg.Go(func() { m.usage, m.usageErr = a.auth.FetchUsage(ctx) })
+		wg.Go(func() { m.credit, creditErr = a.auth.FetchCredit(ctx) })
+		wg.Go(func() { m.models, m.modelsErr = a.auth.FetchModels(ctx) })
+		wg.Go(func() { m.plans, m.plansErr = a.auth.FetchPlans(ctx) })
+		wg.Go(func() { m.subs, subsErr = a.auth.FetchSubscriptions(ctx) })
 		// the chart is extra: its failure keeps the last series, no error
-		history, _ := a.auth.FetchUsageHistory(ctx, localTZ())
-		if usageErr == nil {
-			usageErr = creditErr
+		wg.Go(func() { m.history, _ = a.auth.FetchUsageHistory(ctx, localTZ()) })
+		wg.Wait()
+		if m.usageErr == nil {
+			m.usageErr = creditErr
 		}
-		return usageLoadedMsg{user: ui, usage: usage, credit: credit, models: models,
-			history: history, usageErr: usageErr, modelsErr: modelsErr}
+		if m.plansErr == nil {
+			m.plansErr = subsErr
+		}
+		return m
 	}
 }
 
-// usageRefreshInterval is how often the usage tab refreshes while open.
+// usageRefreshInterval is how often the usage and plans tabs refresh while open.
 const usageRefreshInterval = 60 * time.Second
 
 // startRefreshLoop begins a new periodic refresh loop, retiring any older
@@ -716,76 +757,10 @@ func spinnerTick(ls *loginState) tea.Cmd {
 	})
 }
 
-// View implements tea.Model: sidebar+content side by side on wide terminals,
-// stacked sections on narrow ones.
-func (a *App) View() string {
-	// columns available inside the border + padding; floored so the box
-	// overflows instead of squashing on very narrow terminals
-	inner := max(a.width-boxChrome, minInner)
-
-	if a.useSidebar() {
-		return a.viewSidebarLayout(inner)
-	}
-
-	var b strings.Builder
-	// banner section
-	b.WriteString(BannerStyle.Render(Banner))
-	b.WriteString("\n\n")
-	b.WriteString(DimStyle.Render(Tagline + " — "))
-	b.WriteString(CodeStyle.Render("zettaw.ai"))
-	b.WriteString(DimStyle.Render(" · " + version.Short()))
-	b.WriteString("\n")
-	// proxy availability line
-	b.WriteString(DimStyle.Render("proxy "))
-	b.WriteString(LinkStyle.Render(strings.TrimPrefix(a.auth.ProxyURL(), "https://")))
-	switch {
-	case a.proxy == nil:
-		b.WriteString(DimStyle.Render(" · checking…"))
-	case a.proxy.Up:
-		b.WriteString(SuccessStyle.Render(" ● up"))
-		b.WriteString(DimStyle.Render(" " + a.proxy.Latency.Round(time.Millisecond).String()))
-	default:
-		b.WriteString(ErrorStyle.Render(" ● unreachable"))
-	}
-	b.WriteString("\n")
-	if a.state == viewLoggedIn {
-		b.WriteString(DimStyle.Render("signed in as "))
-		b.WriteString(CodeStyle.Render(a.userFullName()))
-		if a.user != nil && a.user.Email != "" {
-			b.WriteString(DimStyle.Render(" · "))
-			b.WriteString(DimStyle.Render(a.user.Email))
-		}
-		if name := a.planName(); name != "" {
-			b.WriteString(DimStyle.Render(" · plan "))
-			b.WriteString(CodeStyle.Render(name))
-		}
-		b.WriteString("\n")
-	}
-
-	// options section
-	b.WriteString(divider(inner))
-	b.WriteString("\n")
-	b.WriteString(OptionList(a.selForView(), a.tabForView(), a.optVisible))
-	b.WriteString("\n")
-
-	// content section
-	b.WriteString(divider(inner))
-	b.WriteString("\n")
-	b.WriteString(a.viewContent())
-	b.WriteString("\n")
-
-	// footer: key hints, or the armed quit confirmation
-	b.WriteString(divider(inner))
-	b.WriteString("\n")
-	b.WriteString(a.footerHint())
-
-	return Box.Render(b.String())
-}
-
 // contentWidth is the right pane's width in columns (the whole box inner
 // width on narrow terminals), for tabs that size graphics to fit.
 func (a *App) contentWidth() int {
-	inner := max(a.width-boxChrome, minInner)
+	inner := a.innerWidth()
 	if !a.useSidebar() {
 		return inner
 	}
@@ -793,50 +768,9 @@ func (a *App) contentWidth() int {
 	return max(inner-boxChrome-sidebarWidth, minContentW)
 }
 
-// viewSidebarLayout renders the wide-terminal two-pane view all inside one
-// big bordered box: centered heading, divider, panes, divider, footer.
-func (a *App) viewSidebarLayout(inner int) string {
-	contentW := a.contentWidth()
-	h := a.paneHeight()
-
-	right := lipgloss.NewStyle().Width(contentW).Render(wrapLines(a.viewContent(), contentW))
-	// a tab with more rows than the pane grows it, so the sidebar keeps its
-	// border down to the bottom instead of ending part-way down the content
-	if n := strings.Count(right, "\n") + 1; n > h {
-		h = n
-	}
-
-	left := lipgloss.NewStyle().Height(h).Render(a.viewSidebar())
-	left = SidebarPane.Render(left)
-
-	joined := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
-
-	var b strings.Builder
-	if a.showHeading() {
-		b.WriteString(BannerStyle.Render(Banner))
-		b.WriteString("\n\n")
-		b.WriteString(DimStyle.Render(Tagline+" — ") + CodeStyle.Render("zettaw.ai") +
-			DimStyle.Render(" · "+version.Short()))
-		b.WriteString("\n")
-		// second header line: chosen model + proxy health
-		b.WriteString(a.headerMetaLine(inner))
-		b.WriteString("\n")
-	}
-	// panes section
-	b.WriteString(divider(inner))
-	b.WriteString("\n")
-	b.WriteString(joined)
-	b.WriteString("\n")
-	// footer
-	b.WriteString(divider(inner))
-	b.WriteString("\n")
-	b.WriteString(a.footerHint())
-	return Box.Render(b.String())
-}
-
 // headerMetaLine is the header's second line: proxy health on top (left),
 // chosen model below it.
-func (a *App) headerMetaLine(inner int) string {
+func (a *App) headerMetaLine() string {
 	var proxy string
 	switch {
 	case a.proxy == nil:
@@ -850,31 +784,11 @@ func (a *App) headerMetaLine(inner int) string {
 	var model string
 	if n := a.modelName(); n != "" {
 		model = DimStyle.Render("model: ") + CodeStyle.Render(n)
+	} else if a.chosenGone() {
+		model = DimStyle.Render("model: ") + WarnStyle.Render(a.chosen+" is no longer available") +
+			DimStyle.Render(" · choose in models")
 	}
 	return proxy + "\n" + model
-}
-
-// paneMinRows is the smallest usable pane height.
-const paneMinRows = 8
-
-// paneHeight is the vertical space the panes get inside the box.
-func (a *App) paneHeight() int {
-	h := a.height - boxChromeV
-	if a.showHeading() {
-		// banner(3) + blank + tagline + proxy line + model line + trailing newline
-		h -= bannerRows + 2 + 1 + 2
-	}
-	// dividers: rows for the section separators and footer line
-	h -= 4
-	if h < paneMinRows {
-		return paneMinRows
-	}
-	return h
-}
-
-// showHeading reports whether the heading banner section fits.
-func (a *App) showHeading() bool {
-	return a.height >= boxChromeV+paneMinRows+bannerRows+6
 }
 
 // footerHint is the bottom key-hints line (or armed quit notice).
@@ -896,6 +810,9 @@ func (a *App) footerHint() string {
 			return DimStyle.Render("y apply · n cancel")
 		}
 		return DimStyle.Render("↑ ↓ select · enter set up · c copy command · r refresh · ← menu")
+	}
+	if a.state == viewLoggedIn && a.tab == tabPlans && a.focus {
+		return DimStyle.Render(a.plansHint())
 	}
 	if a.state == viewLoggedIn && a.tab == tabModels && a.focus {
 		return DimStyle.Render("↑ ↓ select · enter choose · r refresh · ← menu")
@@ -947,13 +864,9 @@ const (
 	// boxChrome is what Box consumes horizontally: 2 border columns +
 	// 4 padding columns (Padding(0, 2) = 2 each side).
 	boxChrome = 6
-	// boxChromeV is what Box consumes vertically: 2 border rows.
-	boxChromeV = 2
 	// minInner is the floor for the content width; below this the banner
 	// itself would wrap, so the box overflows rather than squash.
 	minInner = 40
-	// bannerRows is the banner.txt line count.
-	bannerRows = 3
 )
 
 // viewContent renders the lower section of the box.
@@ -997,6 +910,8 @@ func (a *App) viewTab() string {
 		return a.viewAccount()
 	case tabUsage:
 		return a.viewUsage()
+	case tabPlans:
+		return a.viewPlans()
 	case tabModels:
 		return a.viewModels()
 	case tabKeys:
@@ -1171,13 +1086,19 @@ func (a *App) viewUsage() string {
 			ends := "ends in " + until(p.EndsAt)
 			if p.ResetsAt != nil {
 				ends = "resets in " + until(*p.ResetsAt)
+			} else if s := a.plans.sub(p.SubscriptionID); s != nil && s.Renews() {
+				ends = "renews in " + until(p.EndsAt)
 			}
 			fmt.Fprintf(&b, "  %s %s %s%s\n",
 				CodeStyle.Render(pad(runewidth.Truncate(p.Plan.Name, nameW, "…"), nameW)),
 				usageBar(p.UsedPct, 20), pctStyle(p.UsedPct), DimStyle.Render("  "+ends))
 		}
 	} else if a.usage != nil {
-		b.WriteString("\n" + DimStyle.Render("no plan — spend draws down the credit balance") + "\n")
+		if c := a.usage.Credit; c != nil && c.Concurrency.Limit != nil {
+			kv(&b, "parallel", fmt.Sprintf("%d / %d", c.Concurrency.Current, *c.Concurrency.Limit)+
+				DimStyle.Render(" requests in flight"))
+		}
+		b.WriteString("\n" + DimStyle.Render("no plan — spend draws down the credit balance · see plans") + "\n")
 	}
 
 	// footer: freshness, refresh state, last error (data above is kept)
@@ -1222,10 +1143,14 @@ func (a *App) viewModels() string {
 		return b.String()
 	}
 
+	if a.chosenGone() {
+		b.WriteString(WarnStyle.Render(a.chosen+" is no longer available — choose another") + "\n")
+	}
+
 	// rows sorted priciest first; columns: name | context | in | out | bar.
 	// Models outside the plan's allowed list are dimmed and can't be chosen.
 	sorted := sortedModels(a.models)
-	highest := sorted[0].Pricing.InputPrice + sorted[0].Pricing.OutputPrice
+	highest := sorted[0].TokenPrice()
 
 	const colCtx, colPrice = 7, 8
 	colName := len("model")
@@ -1234,11 +1159,18 @@ func (a *App) viewModels() string {
 	}
 	colName = min(colName, 28)
 
+	// the title, header and hint stay; the rows between them scroll
+	room := a.paneHeight() - strings.Count(b.String(), "\n") - 2
+	if a.modelsErr != "" {
+		room -= 2
+	}
+	from, to := listWindow(len(sorted), a.modelSel, room)
 	fmt.Fprintf(&b, "      %s %s %s %s\n",
 		DimStyle.Render(pad("model", colName)), DimStyle.Render(pad("context", colCtx)),
 		DimStyle.Render(pad("input", colPrice)), DimStyle.Render(pad("output", colPrice)))
-	for i, m := range sorted {
-		allowed := a.modelAllowed(m.ID)
+	for i := from; i < to; i++ {
+		m := sorted[i]
+		allowed := a.modelAllowed(m)
 		marker := DimStyle.Render("○ ")
 		if m.ID == a.modelName() {
 			marker = SuccessStyle.Render("● ")
@@ -1252,7 +1184,10 @@ func (a *App) viewModels() string {
 			name = runewidth.Truncate(name, colName, "…")
 		}
 		nameCell := CodeStyle.Render(pad(name, colName))
-		tail := priceBar(m.Pricing.InputPrice+m.Pricing.OutputPrice, highest)
+		tail := priceBar(m.TokenPrice(), highest)
+		if a.needsPlan(m) {
+			tail = DimStyle.Render("needs a plan")
+		}
 		if !allowed {
 			nameCell = DimStyle.Render(pad(name, colName))
 			tail = DimStyle.Render("not in plan")
@@ -1260,14 +1195,18 @@ func (a *App) viewModels() string {
 		fmt.Fprintf(&b, "  %s%s%s %s %s %s %s\n",
 			cursor, marker, nameCell,
 			DimStyle.Render(pad(formatCtx(m.ContextWindow), colCtx)),
-			pad(dollar(m.Pricing.InputPrice), colPrice),
-			pad(dollar(m.Pricing.OutputPrice), colPrice),
+			pad(priceCell(m.Pricing.InputPrice), colPrice),
+			pad(priceCell(m.Pricing.OutputPrice), colPrice),
 			tail)
 	}
 	if a.modelsErr != "" {
 		b.WriteString("\n" + ErrorStyle.Render("refresh failed: "+a.modelsErr))
 	}
-	b.WriteString("\n" + DimStyle.Render("USD per 1M tokens · sorted priciest first · enter to choose"))
+	if to-from == len(sorted) {
+		b.WriteString("\n" + DimStyle.Render("USD per 1M tokens · sorted priciest first · enter to choose"))
+	} else {
+		b.WriteString(DimStyle.Render("USD per 1M tokens · " + listRange(from, to, len(sorted))))
+	}
 	return b.String()
 }
 
@@ -1277,16 +1216,22 @@ func sortedModels(ms []auth.Model) []auth.Model {
 	sorted := make([]auth.Model, len(ms))
 	copy(sorted, ms)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return sorted[i].Pricing.InputPrice+sorted[i].Pricing.OutputPrice >
-			sorted[j].Pricing.InputPrice+sorted[j].Pricing.OutputPrice
+		return sorted[i].TokenPrice() > sorted[j].TokenPrice()
 	})
 	return sorted
 }
 
-// modelAllowed reports whether the caller's plans or credit cover model id.
-// Until usage has loaded, every model counts as allowed.
-func (a *App) modelAllowed(id string) bool {
-	return a.usage == nil || a.usage.Allows(id)
+// modelAllowed reports whether the caller can use model m. Until usage has
+// loaded, every model counts as allowed.
+func (a *App) modelAllowed(m auth.Model) bool {
+	return a.usage == nil || a.usage.Allows(m)
+}
+
+// needsPlan reports whether m is a free model and the caller holds no plan.
+// The proxy serves free models only to users who hold a plan or paid for one
+// before, whatever their credit balance.
+func (a *App) needsPlan(m auth.Model) bool {
+	return m.IsFree() && a.usage != nil && len(a.usage.Plans) == 0
 }
 
 // pad left-aligns s into a n-wide plain chunk (visible width only; escape
@@ -1352,14 +1297,26 @@ func (a *App) migrateChosen() {
 	}
 }
 
+// chosenGone reports whether the saved model is no longer in the catalog. The
+// saved choice is kept: falling back to the default would silently move the
+// user to the priciest model, so they have to choose again.
+func (a *App) chosenGone() bool {
+	return a.chosen != "" && len(a.models) > 0 &&
+		!slices.ContainsFunc(a.models, func(m auth.Model) bool { return m.ID == a.chosen })
+}
+
 // modelName returns the effective model: saved choice, else the priciest
-// model the plan allows once models are loaded, else empty.
+// model the plan allows once models are loaded, else empty. It is empty when
+// the saved model is gone from the catalog.
 func (a *App) modelName() string {
+	if a.chosenGone() {
+		return ""
+	}
 	if a.chosen != "" {
 		return a.chosen
 	}
 	for _, m := range sortedModels(a.models) {
-		if a.modelAllowed(m.ID) {
+		if a.modelAllowed(m) {
 			return m.ID
 		}
 	}
@@ -1372,6 +1329,14 @@ func dollar(n float64) string {
 		return "free"
 	}
 	return fmt.Sprintf("$%.2f", n)
+}
+
+// priceCell is a catalog price: "free" at zero, "—" when not priced yet.
+func priceCell(p *float64) string {
+	if p == nil {
+		return "—"
+	}
+	return dollar(*p)
 }
 
 // priceBar renders a 10-slot bar scaled to max: filled slots as brand

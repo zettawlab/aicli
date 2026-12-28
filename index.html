@@ -397,6 +397,7 @@
         <ul class="menu" aria-label="Tabs of the app shown in this picture">
           <li><span class="item" aria-hidden="true">login</span></li>
           <li><button type="button" class="item" data-tab="usage" aria-pressed="true" aria-controls="tp-usage">usage</button></li>
+          <li><span class="item" aria-hidden="true">plans</span></li>
           <li><button type="button" class="item" data-tab="models" aria-pressed="false" aria-controls="tp-models">models</button></li>
           <li><span class="item" aria-hidden="true">api key</span></li>
           <li><button type="button" class="item" data-tab="agents" aria-pressed="false" aria-controls="tp-agents">agents</button></li>
@@ -456,11 +457,12 @@
 
   <main>
     <section id="features" aria-labelledby="wh">
-      <h2 id="wh">One TUI, seven tabs</h2>
+      <h2 id="wh">One TUI, eight tabs</h2>
       <p class="sub">Everything lives in a single terminal screen: banner up top, the option list, and the selected view below it.</p>
       <dl class="features">
         <div><dt>login</dt><dd><strong>Device-code sign-in.</strong> Tokens persist and refresh on their own, so you sign in once. Login also creates this device's API key, rotated automatically before its 90-day expiry.</dd></div>
         <div><dt>usage</dt><dd><strong>Credit balance and plans</strong>, how much of each plan's included usage is used and when it ends, and a daily token chart for the last 30 days.</dd></div>
+        <div><dt>plans</dt><dd><strong>Your plans and the ones on sale</strong>, with price, length and models. Turn auto-renew on or off, or open a plan's checkout in the browser.</dd></div>
         <div><dt>models</dt><dd><strong>Model catalog</strong> with input and output prices.</dd></div>
         <div><dt>api key</dt><dd><strong>This device's key:</strong> status, last use and expiry. Masked until you press <kbd>s</kbd>.</dd></div>
         <div><dt>agents</dt><dd><strong>Launch a coding agent</strong> against the zettaw proxy with this device's key. Shows which agents are installed.</dd></div>

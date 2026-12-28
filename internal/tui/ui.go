@@ -105,3 +105,31 @@ func until(t time.Time) string {
 		return fmt.Sprintf("%dm", mins)
 	}
 }
+
+// listMinRows is the fewest rows a scrolled list keeps next to its details.
+const listMinRows = 3
+
+// listWindow returns the range of n rows to show in size lines, keeping sel in
+// view.
+func listWindow(n, sel, size int) (from, to int) {
+	size = max(size, 1)
+	if n <= size {
+		return 0, n
+	}
+	from = min(max(sel-size/2, 0), n-size)
+	return from, from + size
+}
+
+// listRange names the rows a scrolled list shows: "↑↓ 4–9 of 16".
+func listRange(from, to, n int) string {
+	return fmt.Sprintf("↑↓ %d–%d of %d", from+1, to, n)
+}
+
+// clipLines keeps the first n lines of s, ending in "…" when it cuts any.
+func clipLines(s string, n int) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) <= n {
+		return s
+	}
+	return strings.Join(append(lines[:n-1:n-1], DimStyle.Render("  …")), "\n")
+}

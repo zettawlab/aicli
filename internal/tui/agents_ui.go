@@ -31,6 +31,12 @@ func (a *App) agentsKey(key string) (bool, tea.Cmd) {
 		if !ag.Installed() {
 			return true, a.flash(ag.Name+" is not installed — "+ag.Install, true)
 		}
+		if a.chosen != "" && !a.modelsTried {
+			return true, a.flash("still checking that "+a.chosen+" is available — try again in a moment", true)
+		}
+		if a.chosenGone() {
+			return true, a.flash(a.chosen+" is no longer available — choose another in the models tab", true)
+		}
 		// agents with no default the proxy serves can't be launched model-less
 		if ag.NeedsModel && a.modelName() == "" {
 			return true, a.flash("choose a model first — open the models tab", true)
@@ -88,6 +94,8 @@ func (a *App) viewAgents() string {
 	model := DimStyle.Render("agent's default")
 	if n := a.modelName(); n != "" {
 		model = CodeStyle.Render(n) + DimStyle.Render(" · change in models")
+	} else if a.chosenGone() {
+		model = WarnStyle.Render(a.chosen + " is gone — choose in models")
 	} else if sel.NeedsModel {
 		model = WarnStyle.Render("none — choose in models")
 	}

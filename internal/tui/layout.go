@@ -4,6 +4,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -31,70 +32,194 @@ func (a *App) useSidebar() bool {
 // isNarrowTerminal reports whether the terminal is too small for the
 // two-pane layout, in width or height.
 func (a *App) isNarrowTerminal() bool {
-	return a.width-boxChrome < sidebarWidth+minContentW || a.height < boxChromeV+paneMinRows+4
+	return a.width-boxChrome < sidebarWidth+minContentW || a.height < frameRows+paneMinRows
 }
 
-// viewSidebar renders the left pane: compact banner mark, the option menu,
-// then the signed-in identity block pushed toward the bottom.
-func (a *App) viewSidebar() string {
-	var b strings.Builder
+// menuRows is how many rows the options take above the content; the sidebar
+// takes none.
+func (a *App) menuRows() int {
+	if a.useSidebar() {
+		return 0
+	}
+	return strings.Count(a.menuRow(), "\n") + 1 + 1 // and the divider below it
+}
 
-	b.WriteString(BannerStyle.Render("zettaw aicli") + "\n")
-	// version here too: the heading with it hides on short terminals
-	b.WriteString(DimStyle.Render(version.Short()) + "\n")
+// menuRow is the menu of the stacked layout.
+func (a *App) menuRow() string {
+	return optionRow(a.selForView(), a.tabForView(), a.innerWidth(), a.optVisible)
+}
 
-	b.WriteString("\n\n")
-	// menu items two-space indented; the highlighted one gets the active
-	// bar style, the chosen one the accent color
+// innerWidth is the columns available inside the border and padding; floored
+// so the box overflows instead of squashing on very narrow terminals.
+func (a *App) innerWidth() int { return max(a.width-boxChrome, minInner) }
+
+const (
+	// frameRows is what the box takes besides heading, menu and content: two
+	// borders, the dividers around the content, and the footer.
+	frameRows = 5
+	// headingRows is the heading: banner (3), blank, tagline, and two lines of
+	// status. Its divider is the one above the menu or the content.
+	headingRows = 7
+	// paneMinRows is the least content worth keeping the heading for. It fits
+	// the bare sidebar menu.
+	paneMinRows = 9
+)
+
+// showHeading reports whether the banner fits above a usable pane.
+func (a *App) showHeading() bool {
+	return a.height-frameRows-a.menuRows()-headingRows >= paneMinRows
+}
+
+// paneHeight is the number of rows the content gets.
+func (a *App) paneHeight() int {
+	h := a.height - frameRows - a.menuRows()
+	if a.showHeading() {
+		h -= headingRows
+	}
+	return max(h, 3)
+}
+
+// View implements tea.Model: one bordered box with the heading, the menu
+// beside the content (above it on narrow terminals), and the footer. It is
+// never taller than the terminal, which would push its top off-screen.
+func (a *App) View() string {
+	inner := a.innerWidth()
+	var parts []string
+	if a.showHeading() {
+		parts = append(parts, a.viewHeading())
+	}
+	parts = append(parts, divider(inner))
+	if a.useSidebar() {
+		w, h := a.contentWidth(), a.paneHeight()
+		left := SidebarPane.Render(lipgloss.NewStyle().Height(h).Render(a.viewSidebar(h)))
+		right := lipgloss.NewStyle().Width(w).Render(a.viewPane())
+		parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Top, left, right))
+	} else {
+		parts = append(parts, a.menuRow(), divider(inner), a.viewPane())
+	}
+	parts = append(parts, divider(inner), lipgloss.NewStyle().MaxWidth(inner).Render(a.footerHint()))
+	return Box.Render(strings.Join(parts, "\n"))
+}
+
+// viewHeading is the banner, the tagline and two status lines.
+func (a *App) viewHeading() string {
+	lines := []string{
+		BannerStyle.Render(Banner),
+		"",
+		DimStyle.Render(Tagline+" — ") + CodeStyle.Render("zettaw.ai") + DimStyle.Render(" · "+version.Short()),
+		a.headerMetaLine(),
+	}
+	return lipgloss.NewStyle().MaxWidth(a.innerWidth()).Render(strings.Join(lines, "\n"))
+}
+
+// paneLines is the content wrapped to the pane. When it is too tall, blank
+// lines go first.
+func (a *App) paneLines() []string {
+	lines := strings.Split(wrapLines(a.viewContent(), a.contentWidth()), "\n")
+	if len(lines) > a.paneHeight() {
+		lines = slices.DeleteFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "" })
+	}
+	return lines
+}
+
+// viewPane renders the content in paneHeight rows. What still does not fit is
+// reached with pgup and pgdown; the last row then says so.
+func (a *App) viewPane() string {
+	lines, h := a.paneLines(), a.paneHeight()
+	if len(lines) <= h {
+		return strings.Join(lines, "\n")
+	}
+	from := min(a.scroll, len(lines)-(h-1))
+	to := from + h - 1
+	more := DimStyle.Render(fmt.Sprintf("pgup/pgdn · rows %d–%d of %d", from+1, to, len(lines)))
+	return strings.Join(append(lines[from:to:to], more), "\n")
+}
+
+// scrollPane moves the content by a page, down for dir 1 and up for dir -1.
+func (a *App) scrollPane(dir int) {
+	page := a.paneHeight() - 1
+	a.scroll = max(min(a.scroll+dir*page, len(a.paneLines())-page), 0)
+}
+
+// viewSidebar renders the left pane in h rows: a small title, the menu, who is
+// signed in, and key hints. Everything but the menu gives way when h is short,
+// what is also shown elsewhere first.
+func (a *App) viewSidebar(h int) string {
+	title := []string{BannerStyle.Render("zettaw aicli"), DimStyle.Render(version.Short())}
+	var menu []string
 	for i, label := range TabLabels {
 		if !a.optVisible(i) {
 			continue
 		}
-		b.WriteString(strings.Repeat(" ", 2))
+		style := TabInactiveStyle
 		switch {
 		case i == a.sel && !a.focus:
-			b.WriteString(SidebarItemActive.Render(label))
+			style = SidebarItemActive
 		case i == a.tab:
-			b.WriteString(TabChosenStyle.Render(label))
-		default:
-			b.WriteString(TabInactiveStyle.Render(label))
+			style = TabChosenStyle
 		}
-		b.WriteString("\n")
+		menu = append(menu, "  "+style.Render(label))
+	}
+	who := a.sidebarStatus()
+	hints := []string{DimStyle.Render("→ open"), DimStyle.Render("↑ ↓ move"), DimStyle.Render("q quit")}
+	switch {
+	case a.quitArmed:
+		hints = []string{ErrorStyle.Render("q again → quit")}
+	case a.focus:
+		hints[0], hints[1] = DimStyle.Render("← menu"), DimStyle.Render("↑ ↓ item")
 	}
 
-	// identity block at the bottom of the sidebar
-	if a.state == viewLoggedIn {
-		if u := a.user; u != nil && a.userFullName() != "" {
-			b.WriteString("\n  " + DimStyle.Render(a.userFullName()) + "\n")
-			// several names do not fit the sidebar; the usage tab lists them
-			if a.usage != nil && len(a.usage.Plans) > 1 {
-				b.WriteString("  " + CodeStyle.Render(fmt.Sprintf("%d plans", len(a.usage.Plans))) + "\n")
-			} else if name := a.planName(); name != "" {
-				b.WriteString("  " + DimStyle.Render("plan "+CodeStyle.Render(name)) + "\n")
-			} else if a.credit != nil {
-				b.WriteString("  " + DimStyle.Render("credit "+CodeStyle.Render(money(a.credit.Balance, a.credit.Currency))) + "\n")
+	// the footer repeats the hints, and the heading the title
+	drop := []*[]string{&hints, &title, &who}
+	if !a.showHeading() {
+		drop = []*[]string{&hints, &who, &title}
+	}
+	for {
+		var out []string
+		rows := 0
+		for _, part := range [][]string{title, menu, who, hints} {
+			if len(part) == 0 {
+				continue
 			}
+			if rows > 0 {
+				out = append(out, "")
+			}
+			out = append(out, part...)
+			rows = len(out)
 		}
-	} else if a.state == viewPolling {
+		if len(out) <= h || len(drop) == 0 {
+			// a long name or version must not wrap onto another row
+			return lipgloss.NewStyle().MaxWidth(sidebarWidth - 2).Render(strings.Join(out, "\n"))
+		}
+		*drop[0], drop = nil, drop[1:]
+	}
+}
+
+// sidebarStatus is who is signed in and what pays for their requests, or that
+// the login is waiting for approval.
+func (a *App) sidebarStatus() []string {
+	switch {
+	case a.state == viewPolling:
 		frame := spinnerFrames[0]
 		if a.login != nil {
 			frame = spinnerFrames[a.login.spinner.frame%len(spinnerFrames)]
 		}
-		b.WriteString("\n" + BrandSpinner(frame) + DimStyle.Render("  waiting…") + "\n")
+		return []string{BrandSpinner(frame) + DimStyle.Render("  waiting…")}
+	case a.state != viewLoggedIn || a.userFullName() == "":
+		return nil
 	}
-
-	// footer hint: reflects which pane holds focus
-	b.WriteString("\n")
-	switch {
-	case a.quitArmed:
-		b.WriteString(ErrorStyle.Render("q again → quit"))
-	case a.focus:
-		b.WriteString(DimStyle.Render("← menu\n↑ ↓ item\nq quit"))
-	default:
-		b.WriteString(DimStyle.Render("→ open\n↑ ↓ move\nq quit"))
+	out := []string{"  " + DimStyle.Render(a.userFullName())}
+	// several names do not fit the sidebar; the usage tab lists them
+	if a.usage != nil && len(a.usage.Plans) > 1 {
+		return append(out, "  "+CodeStyle.Render(fmt.Sprintf("%d plans", len(a.usage.Plans))))
 	}
-
-	return strings.TrimSuffix(b.String(), "\n")
+	if name := a.planName(); name != "" {
+		return append(out, "  "+DimStyle.Render("plan ")+CodeStyle.Render(name))
+	}
+	if a.credit != nil {
+		return append(out, "  "+DimStyle.Render("credit ")+CodeStyle.Render(money(a.credit.Balance, a.credit.Currency)))
+	}
+	return out
 }
 
 // SidebarPane styles the left column: right accent border, a little padding.

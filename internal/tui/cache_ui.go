@@ -298,8 +298,8 @@ func (a *App) rtkBadge(id string) string {
 func (a *App) savedValue(tokens int64) string {
 	id := a.modelName()
 	for _, m := range a.models {
-		if m.ID == id && m.Pricing.InputPrice > 0 {
-			usd := float64(tokens) / 1e6 * m.Pricing.InputPrice
+		if m.ID == id && m.Pricing.InputPrice != nil && *m.Pricing.InputPrice > 0 {
+			usd := float64(tokens) / 1e6 * *m.Pricing.InputPrice
 			return CodeStyle.Render("≈ "+dollar(usd)) + DimStyle.Render(" at "+m.ID+" input price")
 		}
 	}

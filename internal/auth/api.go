@@ -31,21 +31,24 @@ type Concurrency struct {
 // before the plan ends (plans over 30 days); a shorter plan ends at EndsAt, or
 // sooner once its usage is used up.
 type PlanUsage struct {
-	Plan          PlanReference `json:"plan"`
-	UsedPct       float64       `json:"used_pct"`
-	ResetsAt      *time.Time    `json:"resets_at"`
-	EndsAt        time.Time     `json:"ends_at"`
-	Concurrency   Concurrency   `json:"concurrency"`
-	AllowedModels []string      `json:"allowed_models"`
+	SubscriptionID string        `json:"subscription_id"`
+	Plan           PlanReference `json:"plan"`
+	UsedPct        float64       `json:"used_pct"`
+	ResetsAt       *time.Time    `json:"resets_at"`
+	EndsAt         time.Time     `json:"ends_at"`
+	Concurrency    Concurrency   `json:"concurrency"`
+	AllowedModels  []string      `json:"allowed_models"`
 }
 
 // CreditUsage is the credit wallet as a source of usage. The monthly fields
 // describe the user's self-set limit; all three are nil without one.
+// Concurrency counts the requests credit is paying for.
 type CreditUsage struct {
-	Currency     string     `json:"currency"`
-	MonthlyLimit *float64   `json:"monthly_limit"`
-	MonthlySpent *float64   `json:"monthly_spent"`
-	ResetsAt     *time.Time `json:"resets_at"`
+	Currency     string      `json:"currency"`
+	MonthlyLimit *float64    `json:"monthly_limit"`
+	MonthlySpent *float64    `json:"monthly_spent"`
+	ResetsAt     *time.Time  `json:"resets_at"`
+	Concurrency  Concurrency `json:"concurrency"`
 }
 
 // Usage is the GET /v1/usage snapshot: the plans the caller holds, in the
@@ -57,15 +60,17 @@ type Usage struct {
 	AsOf   time.Time    `json:"as_of,omitzero"`
 }
 
-// Allows reports whether the caller can use model id: a held plan includes
-// it, or credit can pay for it.
-func (u *Usage) Allows(id string) bool {
-	if len(u.Plans) == 0 || u.Credit != nil {
+// Allows reports whether the caller can use model m: a held plan includes it,
+// credit can pay for it, or it is free, which a held plan opens even when the
+// plan does not list it. Without a plan the answer for a free model is not
+// known here (it takes having paid for a plan before), so it is allowed.
+func (u *Usage) Allows(m Model) bool {
+	if len(u.Plans) == 0 || u.Credit != nil || m.IsFree() {
 		return true
 	}
 	for _, p := range u.Plans {
-		for _, m := range p.AllowedModels {
-			if strings.EqualFold(m, id) {
+		for _, id := range p.AllowedModels {
+			if strings.EqualFold(id, m.ID) {
 				return true
 			}
 		}
@@ -185,7 +190,8 @@ func (c *Client) FetchUsageHistory(ctx context.Context, tz string) (*UsageHistor
 
 // Model is a model offered through zettaw with its pricing. ID is the
 // identifier passed as `model` in proxy requests; Name is for display.
-// Nullable numeric fields decode as 0 when null.
+// Nullable numeric fields decode as 0 when null, except the input and output
+// price: nil means not priced yet, 0 means free.
 type Model struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
@@ -194,13 +200,31 @@ type Model struct {
 	ContextWindow   int      `json:"context_window"`
 	MaxOutputTokens int      `json:"max_output_tokens"`
 	Pricing         struct {
-		InputPrice      float64 `json:"input_price_per_1m_tokens"`
-		OutputPrice     float64 `json:"output_price_per_1m_tokens"`
-		CacheReadPrice  float64 `json:"cache_read_price_per_1m_tokens"`
-		CacheWritePrice float64 `json:"cache_write_price_per_1m_tokens"`
-		Currency        string  `json:"currency"`
-		BillingUnit     string  `json:"billing_unit"`
+		InputPrice      *float64 `json:"input_price_per_1m_tokens"`
+		OutputPrice     *float64 `json:"output_price_per_1m_tokens"`
+		CacheReadPrice  float64  `json:"cache_read_price_per_1m_tokens"`
+		CacheWritePrice float64  `json:"cache_write_price_per_1m_tokens"`
+		Currency        string   `json:"currency"`
+		BillingUnit     string   `json:"billing_unit"`
 	} `json:"pricing"`
+}
+
+// IsFree reports whether requests to m cost nothing: its input price is set to
+// 0 and no other rate charges anything.
+func (m Model) IsFree() bool {
+	p := m.Pricing
+	return p.InputPrice != nil && m.TokenPrice() == 0 && p.CacheReadPrice == 0 && p.CacheWritePrice == 0
+}
+
+// TokenPrice is the input plus the output price, a missing one counting as 0.
+func (m Model) TokenPrice() float64 {
+	var sum float64
+	for _, p := range []*float64{m.Pricing.InputPrice, m.Pricing.OutputPrice} {
+		if p != nil {
+			sum += *p
+		}
+	}
+	return sum
 }
 
 // FetchModels returns the model catalog with prices via the console API
@@ -261,10 +285,19 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 }
 
-// statusErr turns a non-success response into "status: body", reading up to
-// 512 bytes for the error message.
+// statusErr turns a non-success response into the API's error message, or into
+// "status: body" when the body is not an API error.
 func statusErr(resp *http.Response) string {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	var apiErr struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &apiErr) == nil && apiErr.Error.Message != "" {
+		return apiErr.Error.Message
+	}
+	body = body[:min(len(body), 512)]
 	return fmt.Sprintf("%s: %s", resp.Status, string(body))
 }
 
