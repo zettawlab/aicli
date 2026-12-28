@@ -4,82 +4,131 @@
 
 # zettaw aicli
 
+**The AI credit layer for your coding agents, in your terminal.**
+
 [![release](https://img.shields.io/github/v/release/zettawlab/aicli?logo=github)](https://github.com/zettawlab/aicli/releases)
 [![license](https://img.shields.io/github/license/zettawlab/aicli)](LICENSE)
 [![go](https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
 
+<a href="https://cli.zettaw.ai"><img src=".github/assets/preview.webp" alt="The zettaw terminal app, cycling through its usage, plans, models, agents and cache tabs" width="720"></a>
+
+<sub>Example data. Click through the tabs yourself at <a href="https://cli.zettaw.ai">cli.zettaw.ai</a>.</sub>
+
 </div>
 
-CLI for [zettaw.ai](https://zettaw.ai) — the ai credit layer for your coding agents. Sign in, check usage and plan, browse model prices, and launch [Claude Code](https://claude.com/claude-code) through your zettaw account.
+`zettaw` is the command line for [zettaw.ai](https://zettaw.ai). Sign in once, see what your plans and credit have left, compare model prices, and launch Claude Code, Codex, OpenCode or Goose through your zettaw account, with no provider keys to manage.
 
-## quick install
+## Quick start
 
 ```sh
 curl -fsSL https://cli.zettaw.ai/install.sh | sh
+zettaw
 ```
 
-## what it does
+1. **Sign in.** Choose `login` and confirm the code in your browser.
+2. **Pick a model** in the `models` tab.
+3. **Launch an agent** from the `agents` tab.
 
-- **login** — OAuth2 device-code flow against the zettaw IdP; tokens persist between runs, so you sign in once. Login also creates this device's API key (`cli@<hostname>#<deviceid>`, 90-day expiry, rotated automatically), stored with the tokens
-- **usage** — credit balance, how much of each plan's included usage is used and when the plan ends, and a daily token chart for the last 30 days. `e` turns extra usage on or off (asks `y/n`): with it on, credit pays for what your plans cannot
-- **plans** — the plans you hold, with when each ends or renews, and the others on sale with price, length and models. Enter on a held plan turns auto-renew on or off (asks `y/n`); enter on another opens its checkout in the browser
-- **models** — model catalog with input/output prices and what pays for each: a plan or credit. Any model can be chosen; for one outside your plans it offers to turn on extra usage
-- **api key** — shows this device's key (masked, `s` to reveal), its status, last use, and expiry
-- **agents** — supported coding agents (Claude Code, Codex CLI, OpenCode, Goose) with install status; enter launches one against the zettaw proxy using this device's key
-- **cache** — [rtk](https://github.com/rtk-ai/rtk) results: tokens saved (with an estimate at the chosen model's input price) and which agents use it; enter on an agent previews what `rtk init` would change and asks `y/n` before applying
-- **logout** — deletes this device's key and clears the stored session
+You need a plan or credit to send requests. Buy a plan from the `plans` tab, which opens the checkout in your browser.
 
-Single-box TUI (Bubble Tea): banner up top, vertical option list, content below. Keys: `tab`/`↑↓` move · `enter` choose · `q` twice (or `ctrl+c`) quit.
+## The tabs
 
-## install
+| Tab | What it does |
+| --- | --- |
+| **login** | Signs you in through your browser. The session lasts between runs. |
+| **usage** | Shows your credit, how much of each plan is used and when it ends or renews, and your daily tokens for the last 30 days. `e` turns [extra usage](#what-pays-for-a-request) on or off. |
+| **plans** | Lists the plans you hold and the others on sale, with price, length and models. `enter` turns auto-renew on or off for a plan you hold, and opens the checkout for any other. |
+| **models** | Lists every model with its prices and what would pay for it. `enter` makes it the model your agents use. |
+| **api key** | Shows this device's key, its status, last use and expiry. The key stays masked until you press `s`; `c` copies it. |
+| **agents** | Shows which agents are installed. `enter` launches one in this terminal. |
+| **cache** | Shows the tokens [rtk](https://github.com/rtk-ai/rtk) has saved you, and sets it up for an agent. |
+| **logout** | Deletes this device's key and clears the session. |
 
-One-line installer (macOS / Linux) — downloads the latest released binary, verifies its checksum, installs to `/usr/local/bin`. Docs live at [cli.zettaw.ai](https://cli.zettaw.ai):
+Anything that changes your billing or an agent's configuration asks `y/n` first.
 
-    curl -fsSL https://cli.zettaw.ai/install.sh | sh
+### Keys
 
-Check the installed version with `zettaw --version`.
+| Key | Action |
+| --- | --- |
+| `↑` `↓` or `k` `j` | Move |
+| `→` or `enter` | Open a tab, or act on the selected row |
+| `←` or `esc` | Back to the menu |
+| `r` | Refresh |
+| `pgup` `pgdn` | Page through a tab that does not fit the terminal |
+| `q` twice, or `ctrl+c` | Quit |
 
-Override the install dir or pin a version:
+## Agents
 
-    curl -fsSL https://cli.zettaw.ai/install.sh | ZETTAW_INSTALL_DIR=~/.local/bin ZETTAW_VERSION=v1.1.2 sh
+| Agent | Proxy endpoint |
+| --- | --- |
+| [Claude Code](https://claude.com/claude-code) | `/v1/messages` |
+| Codex CLI | `/v1/responses` |
+| OpenCode | `/v1/messages` |
+| Goose | `/v1/messages` |
 
-With [Go](https://go.dev) 1.26+:
+Install the agent itself first; the `agents` tab shows the command, and `c` copies it. The proxy does not translate between API formats, so the model you choose must be served on the agent's endpoint.
 
-    go install github.com/zettawlab/aicli/cmd/zettaw@latest
+## What pays for a request
 
-Or build from a checkout:
+| You have | Model in your plans | Any other model |
+| --- | --- | --- |
+| A plan | The plan. Once its usage is used up, requests are refused. | Refused |
+| A plan, with extra usage on | The plan, then your credit | Your credit |
+| Only credit | — | Your credit |
 
-    just build
-    ./bin/zettaw
+Free models cost nothing, but are only open to accounts that hold a plan or have paid for one before.
 
-## development
+With auto-renew on, a plan is bought again from your credit when its period is over. A plan of 30 days or less is also over once its usage is used up, so it can renew more than once a month.
 
-[just](https://github.com/casey/just) is the command runner:
+## Installing
 
-    just          # list recipes
-    just run      # run the CLI in place
-    just build    # compile to bin/zettaw
-    just check    # go vet + go test
-    just fmt      # gofmt the tree
-    just tidy     # go mod tidy + verify
-    just release  # cross-compile darwin/linux amd64/arm64
-    just clean    # remove bin/
+The installer supports macOS and Linux on amd64 and arm64. It downloads the latest release, verifies its sha256 checksum, and installs to `/usr/local/bin`, asking for your password if it needs to. Run it again to update.
 
-### configuration
+| Variable | Effect |
+| --- | --- |
+| `ZETTAW_INSTALL_DIR` | Install directory. Default `/usr/local/bin`. |
+| `ZETTAW_VERSION` | Release tag to install. Default is the latest release. |
 
-Defaults are baked in; environment variables override for local development:
+```sh
+curl -fsSL https://cli.zettaw.ai/install.sh | ZETTAW_INSTALL_DIR=~/.local/bin sh
+```
 
-| variable            | purpose                      |
-| ------------------- | ---------------------------- |
-| `ZETTAW_API_URL`    | Console API base URL         |
-| `ZETTAW_PROXY_URL`  | Agent proxy base URL         |
-| `ZETTAW_CONSOLE_URL` | Web console (plan checkout) |
-| `ZETTAW_ISSUER`     | OIDC issuer URL              |
-| `ZETTAW_CLIENT_ID`  | OAuth client id              |
-| `ZETTAW_AUDIENCE`   | API resource indicator       |
+With [Go](https://go.dev) 1.26 or newer:
 
-Tokens persist at `$(UserConfigDir)/zettaw/credentials.json` (0600).
+```sh
+go install github.com/zettawlab/aicli/cmd/zettaw@latest
+```
 
-## license
+To uninstall, choose `logout` in the app to delete this device's key, then remove the binary.
 
-[GNU AGPL-3.0](LICENSE) © Zettaw. Free to use, study, and modify — including commercially — but anyone who distributes a modified version (or offers it as a network service) must release its source under AGPL-3.0.
+## Your credentials
+
+Signing in creates one API key for this device, named `cli@<hostname>#<deviceid>`. It expires after 90 days and is replaced automatically. The session and the key are stored in `zettaw/credentials.json` in your user config directory (`~/Library/Application Support` on macOS, `~/.config` on Linux), readable only by you.
+
+## Development
+
+You need Go 1.26+ and [just](https://github.com/casey/just).
+
+```sh
+just run          # run the CLI in place
+just build        # compile to bin/zettaw
+just check        # go vet and go test
+just fmt          # gofmt the tree
+just release-dry  # build a release locally, without publishing
+just release      # tag and push a patch release (or: minor, major)
+```
+
+Environment variables override the built-in endpoints:
+
+| Variable | Purpose |
+| --- | --- |
+| `ZETTAW_API_URL` | Console API base URL |
+| `ZETTAW_PROXY_URL` | Agent proxy base URL |
+| `ZETTAW_CONSOLE_URL` | Web console, for plan checkout |
+| `ZETTAW_ISSUER` | OIDC issuer URL |
+| `ZETTAW_CLIENT_ID` | OAuth client id |
+| `ZETTAW_AUDIENCE` | API resource indicator |
+
+## License
+
+[GNU AGPL-3.0](LICENSE) © Zettaw. Free to use, study and modify, including commercially. Anyone who distributes a modified version, or offers it as a network service, must release its source under AGPL-3.0.

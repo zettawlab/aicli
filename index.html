@@ -306,7 +306,7 @@
   .term td { padding: 0 2ch 0 0; white-space: nowrap; }
   .term ul.list { list-style: none; margin: 0; padding: 0; }
   .term ul.list li { display: flex; }
-  .term .caret { width: 2ch; flex: none; color: var(--teal); }
+  .term .caret { display: inline-block; width: 2ch; flex: none; color: var(--teal); }
   .term .name { width: 13ch; flex: none; }
   .term .foot { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.1); font-size: .75rem; }
   .demo figcaption { margin-top: 12px; color: var(--faint); font-size: .84rem; }
@@ -323,7 +323,7 @@
     .term .menu { border-right: 0; padding: 12px 0 0; display: flex; flex-wrap: wrap; gap: 4px; }
     .term .item { padding: 10px 8px; }
     .term .panel { padding: 16px 0 0; border-top: 1px solid rgba(255,255,255,.1); margin-top: 12px; font-size: .75rem; }
-    .term .lbl { width: 12ch; }
+    .term .lbl { width: 14ch; }
     .term .lbl.plan { width: 12ch; padding-left: 0; }
   }
 
@@ -397,7 +397,7 @@
         <ul class="menu" aria-label="Tabs of the app shown in this picture">
           <li><span class="item" aria-hidden="true">login</span></li>
           <li><button type="button" class="item" data-tab="usage" aria-pressed="true" aria-controls="tp-usage">usage</button></li>
-          <li><span class="item" aria-hidden="true">plans</span></li>
+          <li><button type="button" class="item" data-tab="plans" aria-pressed="false" aria-controls="tp-plans">plans</button></li>
           <li><button type="button" class="item" data-tab="models" aria-pressed="false" aria-controls="tp-models">models</button></li>
           <li><span class="item" aria-hidden="true">api key</span></li>
           <li><button type="button" class="item" data-tab="agents" aria-pressed="false" aria-controls="tp-agents">agents</button></li>
@@ -408,22 +408,40 @@
         <div class="panels">
           <div class="panel anim" id="tp-usage">
             <p class="h">usage</p>
-            <p class="row"><span class="lbl">plans</span></p>
-            <p class="row"><span class="lbl plan mint">Claude Lite</span><span class="cells" style="--slots:20;--cells:8;--row:0"><i></i></span><span class="pct">38.6%</span><span class="aside hide-sm">ends in 12d 4h</span></p>
+            <p class="row"><span class="lbl">credit</span><span class="mint">$25</span></p>
+            <p class="row"><span class="lbl">extra usage</span><span class="fg">off</span><span class="hide-sm">&nbsp;— only your plans pay</span></p>
+            <p class="h mt" style="margin-left:2ch">plans</p>
+            <p class="row"><span class="lbl plan mint">Claude Lite</span><span class="cells" style="--slots:20;--cells:8;--row:0"><i></i></span><span class="pct">38.6%</span><span class="aside hide-sm">renews in 12d 4h</span></p>
             <p class="row"><span class="lbl plan mint">Codex Lite</span><span class="cells" style="--slots:20;--cells:2;--row:1"><i></i></span><span class="pct">12.4%</span><span class="aside hide-sm">ends in 17d 9h</span></p>
             <p class="row"><span class="lbl plan mint">Zhipu Lite</span><span class="cells" style="--slots:20;--cells:4;--row:2"><i></i></span><span class="pct">21.3%</span><span class="aside hide-sm">ends in 19d 2h</span></p>
             <p class="mt">updated 14:05 · refreshes every minute</p>
           </div>
+          <div class="panel" id="tp-plans" hidden>
+            <p class="h">plans</p>
+            <table>
+              <thead><tr><th scope="col" style="padding-left:4ch">plan</th><th scope="col">price</th><th scope="col" class="hide-sm">length</th><th scope="col"></th></tr></thead>
+              <tbody>
+                <tr><td><span class="caret" aria-hidden="true">▸</span><span class="ok" aria-hidden="true">●</span>&nbsp;<span class="mint">Claude Lite</span></td><td class="fg">$10</td><td class="hide-sm">20 days</td><td><span class="ok">renews in 12d 4h</span></td></tr>
+                <tr><td><span class="caret" aria-hidden="true"></span><span class="ok" aria-hidden="true">●</span>&nbsp;<span class="mint">Codex Lite</span></td><td class="fg">$10</td><td class="hide-sm">20 days</td><td><span class="warn">ends in 17d 9h</span></td></tr>
+                <tr><td><span class="caret" aria-hidden="true"></span><span class="ok" aria-hidden="true">●</span>&nbsp;<span class="mint">Zhipu Lite</span></td><td class="fg">$10</td><td class="hide-sm">20 days</td><td><span class="warn">ends in 19d 2h</span></td></tr>
+                <tr><td><span class="caret" aria-hidden="true"></span><span aria-hidden="true">○</span>&nbsp;<span class="mint">Mimo Lite</span></td><td class="fg">$10</td><td class="hide-sm">30 days</td><td></td></tr>
+                <tr><td><span class="caret" aria-hidden="true"></span><span aria-hidden="true">○</span>&nbsp;<span class="mint">Claude Pro</span></td><td class="fg">$20</td><td class="hide-sm">20 days</td><td></td></tr>
+              </tbody>
+            </table>
+            <p class="row mt"><span class="lbl">auto-renew</span><span class="ok">on</span><span class="hide-sm">&nbsp;— credit pays $10 when the period is over</span></p>
+            <p class="row"><span class="lbl">models</span><span class="mint">claude-fable-5-2<span class="hide-sm">, claude-opus-5-6, …</span></span></p>
+            <p class="row"><span class="lbl">parallel</span><span class="fg">10</span>&nbsp;requests at once</p>
+          </div>
           <div class="panel" id="tp-models" hidden>
             <p class="h">models</p>
             <table>
-              <thead><tr><th scope="col">model</th><th scope="col" class="hide-sm">context</th><th scope="col">input</th><th scope="col">output</th><th scope="col" class="hide-sm"></th></tr></thead>
+              <thead><tr><th scope="col">model</th><th scope="col" class="hide-sm">context</th><th scope="col">input</th><th scope="col">output</th><th scope="col"></th></tr></thead>
               <tbody>
-                <tr><td class="mint">Claude Fable 5.2</td><td class="hide-sm">1.0M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:10;--row:0"><i></i></span></td></tr>
-                <tr><td class="mint">GPT-6.3 Astra</td><td class="hide-sm">1.1M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:10;--row:1"><i></i></span></td></tr>
-                <tr><td class="mint">Claude Opus 5.6</td><td class="hide-sm">1.0M</td><td class="fg">$4.00</td><td class="fg">$20.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:5;--row:2"><i></i></span></td></tr>
-                <tr><td class="mint">Gemini 4 Neon</td><td class="hide-sm">1.0M</td><td class="fg">$3.00</td><td class="fg">$15.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:4;--row:3"><i></i></span></td></tr>
-                <tr><td class="mint">GPT-6.2 Sol</td><td class="hide-sm">1.1M</td><td class="fg">$2.00</td><td class="fg">$10.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:3;--row:4"><i></i></span></td></tr>
+                <tr><td class="mint">Claude Fable 5.2</td><td class="hide-sm">1.0M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td><span class="ok">in plan</span></td></tr>
+                <tr><td class="mint">Claude Opus 5.6</td><td class="hide-sm">1.0M</td><td class="fg">$4.00</td><td class="fg">$20.00</td><td><span class="ok">in plan</span></td></tr>
+                <tr><td class="mint">GPT-6.2 Sol</td><td class="hide-sm">1.1M</td><td class="fg">$2.00</td><td class="fg">$10.00</td><td><span class="ok">in plan</span></td></tr>
+                <tr><td class="mint">GLM-5.4</td><td class="hide-sm">1.0M</td><td class="fg">$1.40</td><td class="fg">$4.40</td><td><span class="ok">in plan</span></td></tr>
+                <tr><td class="mint">MiniMax M4</td><td class="hide-sm">1.0M</td><td class="fg">$0.80</td><td class="fg">$3.10</td><td>not in plan</td></tr>
               </tbody>
             </table>
             <p class="mt">USD per 1M tokens · sorted priciest first · enter to choose</p>
@@ -452,7 +470,7 @@
       </div>
       <p class="foot">↑ ↓ move · → open · ← menu · r refresh · q quit</p>
     </div>
-    <figcaption>The zettaw TUI. Click a tab to switch views. Usage, install and rtk values are examples; model prices are real list prices.</figcaption>
+    <figcaption>The zettaw TUI. Click a tab to switch views. Account, install and rtk values are examples; model prices are real list prices.</figcaption>
   </figure>
 
   <main>
@@ -473,7 +491,7 @@
 
     <section aria-labelledby="ag">
       <h2 id="ag">Agents it launches</h2>
-      <p class="sub">Each one starts pointed at the zettaw proxy, billed to your credits. No provider keys to manage.</p>
+      <p class="sub">Each one starts pointed at the zettaw proxy, paid by your plans or credit. No provider keys to manage.</p>
       <div class="agents">
         <div class="agent"><div class="name">Claude Code</div><div class="who">Anthropic's agentic coding CLI</div></div>
         <div class="agent"><div class="name">Codex CLI</div><div class="who">OpenAI's agentic coding CLI</div></div>
@@ -491,8 +509,10 @@
         <li><h3>Launch an agent</h3><p>Move to the agents tab, pick one, and press <kbd>enter</kbd>.</p></li>
       </ol>
       <div class="keys" aria-label="Keyboard shortcuts">
-        <span><kbd>tab</kbd><kbd>↑</kbd><kbd>↓</kbd> move</span>
-        <span><kbd>enter</kbd> choose</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+        <span><kbd>→</kbd> or <kbd>enter</kbd> open</span>
+        <span><kbd>←</kbd> back to the menu</span>
+        <span><kbd>r</kbd> refresh</span>
         <span><kbd>q</kbd> twice or <kbd>ctrl+c</kbd> quit</span>
       </div>
     </section>
