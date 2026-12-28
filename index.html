@@ -287,6 +287,7 @@
   .term .mt { margin-top: 16px !important; }
   .term .row { display: flex; flex-wrap: wrap; align-items: center; }
   .term .lbl { flex: none; width: 14ch; padding-left: 2ch; display: inline-block; }
+  .term .lbl.plan { width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .term .pct { width: 6ch; flex: none; text-align: right; }
   .term .aside { margin-left: 2ch; }
   .term .cells {
@@ -323,6 +324,7 @@
     .term .item { padding: 10px 8px; }
     .term .panel { padding: 16px 0 0; border-top: 1px solid rgba(255,255,255,.1); margin-top: 12px; font-size: .75rem; }
     .term .lbl { width: 12ch; }
+    .term .lbl.plan { width: 12ch; padding-left: 0; }
   }
 
   @media (max-width: 600px) {
@@ -360,7 +362,7 @@
     <h1>The AI credit layer for your <em>coding agents</em>.</h1>
     <p class="lede">
       <code>zettaw</code> is the command line for zettaw.ai. Sign in once, watch your
-      credits and plan, compare model prices, and launch Claude Code, Codex,
+      credits and plans, compare model prices, and launch Claude Code, Codex,
       OpenCode or Goose through your zettaw account.
     </p>
 
@@ -405,11 +407,10 @@
         <div class="panels">
           <div class="panel anim" id="tp-usage">
             <p class="h">usage</p>
-            <p class="row"><span class="lbl">plan</span><span class="mint">Apex</span></p>
-            <p class="mt"><span class="lbl">windows</span></p>
-            <p class="row"><span class="lbl">rolling</span><span class="cells" style="--slots:20;--cells:2;--row:0"><i></i></span><span class="pct">12.4%</span><span class="aside hide-sm">resets in 4h 12m</span></p>
-            <p class="row"><span class="lbl">weekly</span><span class="cells" style="--slots:20;--cells:8;--row:1"><i></i></span><span class="pct">38.6%</span><span class="aside hide-sm">resets in 3d 4h</span></p>
-            <p class="row"><span class="lbl">monthly</span><span class="cells" style="--slots:20;--cells:4;--row:2"><i></i></span><span class="pct">21.3%</span><span class="aside hide-sm">resets in 12d</span></p>
+            <p class="row"><span class="lbl">plans</span></p>
+            <p class="row"><span class="lbl plan mint">Claude Lite</span><span class="cells" style="--slots:20;--cells:8;--row:0"><i></i></span><span class="pct">38.6%</span><span class="aside hide-sm">ends in 12d 4h</span></p>
+            <p class="row"><span class="lbl plan mint">Codex Lite</span><span class="cells" style="--slots:20;--cells:2;--row:1"><i></i></span><span class="pct">12.4%</span><span class="aside hide-sm">ends in 17d 9h</span></p>
+            <p class="row"><span class="lbl plan mint">Zhipu Lite</span><span class="cells" style="--slots:20;--cells:4;--row:2"><i></i></span><span class="pct">21.3%</span><span class="aside hide-sm">ends in 19d 2h</span></p>
             <p class="mt">updated 14:05 · refreshes every minute</p>
           </div>
           <div class="panel" id="tp-models" hidden>
@@ -418,8 +419,8 @@
               <thead><tr><th scope="col">model</th><th scope="col" class="hide-sm">context</th><th scope="col">input</th><th scope="col">output</th><th scope="col" class="hide-sm"></th></tr></thead>
               <tbody>
                 <tr><td class="mint">Claude Fable 5.2</td><td class="hide-sm">1.0M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:10;--row:0"><i></i></span></td></tr>
-                <tr><td class="mint">GPT-6.2 Astra</td><td class="hide-sm">1.1M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:10;--row:1"><i></i></span></td></tr>
-                <tr><td class="mint">Claude Opus 5.5</td><td class="hide-sm">1.0M</td><td class="fg">$4.00</td><td class="fg">$20.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:5;--row:2"><i></i></span></td></tr>
+                <tr><td class="mint">GPT-6.3 Astra</td><td class="hide-sm">1.1M</td><td class="fg">$8.00</td><td class="fg">$40.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:10;--row:1"><i></i></span></td></tr>
+                <tr><td class="mint">Claude Opus 5.6</td><td class="hide-sm">1.0M</td><td class="fg">$4.00</td><td class="fg">$20.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:5;--row:2"><i></i></span></td></tr>
                 <tr><td class="mint">Gemini 4 Neon</td><td class="hide-sm">1.0M</td><td class="fg">$3.00</td><td class="fg">$15.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:4;--row:3"><i></i></span></td></tr>
                 <tr><td class="mint">GPT-6.2 Sol</td><td class="hide-sm">1.1M</td><td class="fg">$2.00</td><td class="fg">$10.00</td><td class="hide-sm"><span class="cells brand" style="--slots:10;--cells:3;--row:4"><i></i></span></td></tr>
               </tbody>
@@ -459,7 +460,7 @@
       <p class="sub">Everything lives in a single terminal screen: banner up top, the option list, and the selected view below it.</p>
       <dl class="features">
         <div><dt>login</dt><dd><strong>Device-code sign-in.</strong> Tokens persist and refresh on their own, so you sign in once. Login also creates this device's API key, rotated automatically before its 90-day expiry.</dd></div>
-        <div><dt>usage</dt><dd><strong>Credit balance and plan</strong>, the rolling, weekly and monthly usage windows, and a daily token chart for the last 30 days.</dd></div>
+        <div><dt>usage</dt><dd><strong>Credit balance and plans</strong>, how much of each plan's included usage is used and when it ends, and a daily token chart for the last 30 days.</dd></div>
         <div><dt>models</dt><dd><strong>Model catalog</strong> with input and output prices.</dd></div>
         <div><dt>api key</dt><dd><strong>This device's key:</strong> status, last use and expiry. Masked until you press <kbd>s</kbd>.</dd></div>
         <div><dt>agents</dt><dd><strong>Launch a coding agent</strong> against the zettaw proxy with this device's key. Shows which agents are installed.</dd></div>

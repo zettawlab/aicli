@@ -1,4 +1,4 @@
-// api.go fetches account data from the Console API: usage windows, credit
+// api.go fetches account data from the Console API: plan usage, credit
 // balance, and models.
 package auth
 
@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -19,62 +20,63 @@ type PlanReference struct {
 	Name string `json:"name"`
 }
 
-// UsageWindow is the live status of one usage window: rolling (4–5h,
-// activity-anchored), weekly (Mon 00:00 UTC), or monthly (billing period).
-// UsedPct (0–100) is always set. Limit, Currency, Used and Remaining are
-// present only for pay-as-you-go (credit) users, whose single monthly window
-// is their self-set cap; subscribers see the percentage only.
-type UsageWindow struct {
-	Kind      string    `json:"kind"`
-	UsedPct   float64   `json:"used_pct"`
-	Limit     *float64  `json:"limit"`
-	Currency  string    `json:"currency"`
-	Used      *float64  `json:"used"`
-	Remaining *float64  `json:"remaining"`
-	StartsAt  time.Time `json:"starts_at,omitzero"`
-	ResetsAt  time.Time `json:"resets_at,omitzero"`
-}
-
-// Concurrency is in-flight request usage; Limit nil = platform default.
+// Concurrency is in-flight request usage; Limit nil = no limit.
 type Concurrency struct {
 	Current int  `json:"current"`
 	Limit   *int `json:"limit"`
 }
 
-// UsageLimits are the caller's effective entitlement limits. AllowedModels
-// nil means every active catalog model.
-type UsageLimits struct {
-	ConcurrentRequests *int     `json:"concurrent_requests"`
-	AllowedModels      []string `json:"allowed_models"`
+// PlanUsage is one plan the caller holds and how much of its included usage
+// is used. UsedPct is 0-100. ResetsAt is set only when the usage starts again
+// before the plan ends (plans over 30 days); a shorter plan ends at EndsAt, or
+// sooner once its usage is used up.
+type PlanUsage struct {
+	Plan          PlanReference `json:"plan"`
+	UsedPct       float64       `json:"used_pct"`
+	ResetsAt      *time.Time    `json:"resets_at"`
+	EndsAt        time.Time     `json:"ends_at"`
+	Concurrency   Concurrency   `json:"concurrency"`
+	AllowedModels []string      `json:"allowed_models"`
 }
 
-// Usage is the GET /v1/usage snapshot: the subscription plan (nil for
-// pay-as-you-go credit users), its usage windows (subscribers get exactly
-// rolling, weekly, monthly in that order; credit users get none, or one
-// monthly window when they set a self-limit), and entitlement limits.
+// CreditUsage is the credit wallet as a source of usage. The monthly fields
+// describe the user's self-set limit; all three are nil without one.
+type CreditUsage struct {
+	Currency     string     `json:"currency"`
+	MonthlyLimit *float64   `json:"monthly_limit"`
+	MonthlySpent *float64   `json:"monthly_spent"`
+	ResetsAt     *time.Time `json:"resets_at"`
+}
+
+// Usage is the GET /v1/usage snapshot: the plans the caller holds, in the
+// order they pay for requests (empty without a plan), and the credit wallet
+// when it can pay (no plan, or extra usage turned on), else nil.
 type Usage struct {
-	Plan        *PlanReference `json:"plan"`
-	Windows     []UsageWindow  `json:"usage_windows"`
-	Concurrency *Concurrency   `json:"concurrency"`
-	Limits      *UsageLimits   `json:"limits"`
-	AsOf        time.Time      `json:"as_of,omitzero"`
+	Plans  []PlanUsage  `json:"plans"`
+	Credit *CreditUsage `json:"credit"`
+	AsOf   time.Time    `json:"as_of,omitzero"`
 }
 
-// Window returns the usage window of the given kind ("rolling", "weekly",
-// "monthly"), or nil when absent.
-func (u *Usage) Window(kind string) *UsageWindow {
-	for i := range u.Windows {
-		if u.Windows[i].Kind == kind {
-			return &u.Windows[i]
+// Allows reports whether the caller can use model id: a held plan includes
+// it, or credit can pay for it.
+func (u *Usage) Allows(id string) bool {
+	if len(u.Plans) == 0 || u.Credit != nil {
+		return true
+	}
+	for _, p := range u.Plans {
+		for _, m := range p.AllowedModels {
+			if strings.EqualFold(m, id) {
+				return true
+			}
 		}
 	}
-	return nil
+	return false
 }
 
 // Credit is the credit state from GET /v1/credit: one-time grants minus
 // credit-tagged spend, the optional self-set monthly spend limit, and the
-// spillover opt-in (plan windows exhausted → spend from balance instead of
-// being refused).
+// extra usage opt-in (no plan can pay → spend from balance instead of being
+// refused).
 type Credit struct {
 	Balance      float64  `json:"balance"`
 	Currency     string   `json:"currency"`
@@ -109,7 +111,7 @@ type CreditUpdate struct {
 }
 
 // UpdateCreditSettings patches the self-set monthly spend limit and/or the
-// spillover opt-in. The server requires at least one field.
+// extra usage opt-in. The server requires at least one field.
 func (c *Client) UpdateCreditSettings(ctx context.Context, in CreditUpdate) (*Credit, error) {
 	if in.MonthlyLimit == nil && !in.ClearLimit && in.ExtraUsage == nil {
 		return nil, fmt.Errorf("auth: credit settings: nothing to update")

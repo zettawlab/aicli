@@ -252,7 +252,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				sorted := sortedModels(a.models)
 				if i := a.modelSel; i < len(sorted) {
 					if !a.modelAllowed(sorted[i].ID) {
-						return a, a.flash(sorted[i].Name+" is not included in your plan", true)
+						return a, a.flash(sorted[i].Name+" is not included in your plans", true)
 					}
 					a.chosen = sorted[i].ID
 					if a.settingsPath != "" {
@@ -1097,13 +1097,17 @@ func (a *App) userFullName() string {
 	return a.userName()
 }
 
-// planName returns the subscription plan name from the usage snapshot, or
-// "" when the user has no plan (pay-as-you-go credit).
+// planName returns the held plan's name for the header, "Claude Lite +1" when
+// there are more, or "" when the user has no plan (pay-as-you-go credit).
 func (a *App) planName() string {
-	if a.usage != nil && a.usage.Plan != nil {
-		return a.usage.Plan.Name
+	if a.usage == nil || len(a.usage.Plans) == 0 {
+		return ""
 	}
-	return ""
+	name := a.usage.Plans[0].Plan.Name
+	if more := len(a.usage.Plans) - 1; more > 0 {
+		name += fmt.Sprintf(" +%d", more)
+	}
+	return name
 }
 
 func (a *App) viewUsage() string {
@@ -1120,49 +1124,60 @@ func (a *App) viewUsage() string {
 		return b.String()
 	}
 
-	// entitlement: subscription plan, or pay-as-you-go credit
-	if name := a.planName(); name != "" {
-		kv(&b, "plan", CodeStyle.Render(name))
-	} else {
+	var plans []auth.PlanUsage
+	if a.usage != nil {
+		plans = a.usage.Plans
+	}
+	if a.usage != nil && len(plans) == 0 {
 		kv(&b, "plan", DimStyle.Render("none — paying with credit"))
 	}
 
-	// credit: balance, self-set monthly limit, spillover opt-in
+	// credit: balance, self-set monthly limit, extra usage opt-in
 	if c := a.credit; c != nil {
 		kv(&b, "credit", CodeStyle.Render(money(c.Balance, c.Currency)))
 		if c.MonthlyLimit != nil {
-			kv(&b, "self-limit", money(*c.MonthlyLimit, c.Currency)+DimStyle.Render(" / month"))
-		}
-		if a.usage != nil && a.usage.Plan != nil {
-			spill := DimStyle.Render("off — requests stop when a window is full")
-			if c.ExtraUsage {
-				spill = "on" + DimStyle.Render(" — credit covers usage past the plan")
+			limit := money(*c.MonthlyLimit, c.Currency) + DimStyle.Render(" / month")
+			if a.usage != nil && a.usage.Credit != nil && a.usage.Credit.MonthlySpent != nil {
+				limit += DimStyle.Render(" · " + money(*a.usage.Credit.MonthlySpent, c.Currency) + " spent")
 			}
-			kv(&b, "spillover", spill)
+			kv(&b, "self-limit", limit)
 		}
-	}
-	if u := a.usage; u != nil && u.Concurrency != nil && u.Concurrency.Limit != nil {
-		kv(&b, "parallel", fmt.Sprintf("%d / %d", u.Concurrency.Current, *u.Concurrency.Limit)+
-			DimStyle.Render(" requests in flight"))
+		if len(plans) > 0 {
+			extra := DimStyle.Render("off — requests stop when plans run out")
+			if c.ExtraUsage {
+				extra = "on" + DimStyle.Render(" — credit pays for what your plans cannot")
+			}
+			kv(&b, "extra usage", extra)
+		}
 	}
 
-	// usage windows: subscribers get rolling, weekly, monthly; credit users
-	// none, or one monthly window for their self-set limit
-	if a.usage != nil && len(a.usage.Windows) > 0 {
-		b.WriteString("\n  " + TitleStyle.Render("windows") + "\n")
-		for _, w := range a.usage.Windows {
-			line := fmt.Sprintf("  %s %s %s",
-				DimStyle.Render(pad(w.Kind, kvLabelW)), usageBar(w.UsedPct, 20), pctStyle(w.UsedPct))
-			if w.Used != nil && w.Limit != nil {
-				line += "  " + money(*w.Used, w.Currency) + DimStyle.Render(" of ") + money(*w.Limit, w.Currency)
-			}
-			if !w.ResetsAt.IsZero() {
-				line += DimStyle.Render("  resets in " + until(w.ResetsAt))
-			}
-			b.WriteString(line + "\n")
+	// plans: included usage of each, in the order they pay for requests
+	if len(plans) > 0 {
+		inFlight, nameW := 0, kvLabelW
+		for _, p := range plans {
+			inFlight += p.Concurrency.Current
+			nameW = max(nameW, runewidth.StringWidth(p.Plan.Name))
 		}
-	} else if a.usage != nil && a.usage.Plan == nil {
-		b.WriteString("\n" + DimStyle.Render("no usage windows — spend draws down the credit balance") + "\n")
+		nameW = min(nameW, 20)
+		// limits are per plan, so a total only makes sense with one plan
+		parallel := fmt.Sprintf("%d", inFlight)
+		if limit := plans[0].Concurrency.Limit; len(plans) == 1 && limit != nil {
+			parallel += fmt.Sprintf(" / %d", *limit)
+		}
+		kv(&b, "parallel", parallel+DimStyle.Render(" requests in flight"))
+
+		b.WriteString("\n  " + TitleStyle.Render("plans") + "\n")
+		for _, p := range plans {
+			ends := "ends in " + until(p.EndsAt)
+			if p.ResetsAt != nil {
+				ends = "resets in " + until(*p.ResetsAt)
+			}
+			fmt.Fprintf(&b, "  %s %s %s%s\n",
+				CodeStyle.Render(pad(runewidth.Truncate(p.Plan.Name, nameW, "…"), nameW)),
+				usageBar(p.UsedPct, 20), pctStyle(p.UsedPct), DimStyle.Render("  "+ends))
+		}
+	} else if a.usage != nil {
+		b.WriteString("\n" + DimStyle.Render("no plan — spend draws down the credit balance") + "\n")
 	}
 
 	// footer: freshness, refresh state, last error (data above is kept)
@@ -1268,18 +1283,10 @@ func sortedModels(ms []auth.Model) []auth.Model {
 	return sorted
 }
 
-// modelAllowed reports whether the caller's entitlement permits model id.
-// A nil allowed list (or no usage loaded yet) means every model.
+// modelAllowed reports whether the caller's plans or credit cover model id.
+// Until usage has loaded, every model counts as allowed.
 func (a *App) modelAllowed(id string) bool {
-	if a.usage == nil || a.usage.Limits == nil || a.usage.Limits.AllowedModels == nil {
-		return true
-	}
-	for _, m := range a.usage.Limits.AllowedModels {
-		if strings.EqualFold(m, id) {
-			return true
-		}
-	}
-	return false
+	return a.usage == nil || a.usage.Allows(id)
 }
 
 // pad left-aligns s into a n-wide plain chunk (visible width only; escape
@@ -1438,15 +1445,6 @@ func money(n float64, currency string) string {
 		s += " " + currency
 	}
 	return s
-}
-
-// formatReset renders a window reset instant: rolling windows are intra-day
-// so they show a clock time, calendar windows just the date.
-func formatReset(kind string, t time.Time) string {
-	if kind == "rolling" {
-		return t.Format("Jan 2 15:04")
-	}
-	return t.Format("Jan 2")
 }
 
 // formatNum trims trailing zeros from a credit amount.

@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -65,7 +66,10 @@ func (a *App) viewSidebar() string {
 	if a.state == viewLoggedIn {
 		if u := a.user; u != nil && a.userFullName() != "" {
 			b.WriteString("\n  " + DimStyle.Render(a.userFullName()) + "\n")
-			if name := a.planName(); name != "" {
+			// several names do not fit the sidebar; the usage tab lists them
+			if a.usage != nil && len(a.usage.Plans) > 1 {
+				b.WriteString("  " + CodeStyle.Render(fmt.Sprintf("%d plans", len(a.usage.Plans))) + "\n")
+			} else if name := a.planName(); name != "" {
 				b.WriteString("  " + DimStyle.Render("plan "+CodeStyle.Render(name)) + "\n")
 			} else if a.credit != nil {
 				b.WriteString("  " + DimStyle.Render("credit "+CodeStyle.Render(money(a.credit.Balance, a.credit.Currency))) + "\n")
