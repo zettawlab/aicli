@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="368" height="96" viewBox="-4 -4 368 96">
+  <rect x=".5" y=".5" width="359" height="87" rx="10" fill="#132A26" stroke="#24413C"/>
+  <svg x="21" y="28" width="32" height="32" viewBox="165 165 470 470" fill="#E4F0ED" fill-rule="evenodd"><path d="M165.29 165.29 H517.36 V400 H400 V517.36 H282.65 V634.72 H165.29 Z M282.65 282.65 V400 H400 V282.65 Z"/><path d="M517.36 400 H634.72 V634.72 H517.36 Z"/></svg>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+    <text x="69" y="40" font-size="16" font-weight="600" fill="#E4F0ED">Pi</text>
+    <text x="69" y="62" font-size="13.5" fill="#A9BAB6">pi.dev/docs</text>
+  </g>
+</svg>

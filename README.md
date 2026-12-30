@@ -16,6 +16,18 @@
 
 `zettaw` is the command line for [zettaw.ai](https://zettaw.ai). Sign in once, see what your plans and credit have left, compare model prices, and launch Claude Code, Codex, Pi or Goose through your zettaw account, with no provider keys to manage.
 
+## Supported agents
+
+<p align="center">
+<a href="https://code.claude.com/docs"><img src=".github/assets/agents/claude.svg" alt="Claude Code: code.claude.com/docs" width="368" height="96"></a>
+<a href="https://developers.openai.com/codex/cli"><img src=".github/assets/agents/codex.svg" alt="Codex CLI: developers.openai.com/codex/cli" width="368" height="96"></a>
+<br>
+<a href="https://pi.dev/docs"><img src=".github/assets/agents/pi.svg" alt="Pi: pi.dev/docs" width="368" height="96"></a>
+<a href="https://goose-docs.ai/"><img src=".github/assets/agents/goose.svg" alt="Goose: goose-docs.ai" width="368" height="96"></a>
+</p>
+
+Install the agent itself first; the `agents` tab shows the command, and `c` copies it. The proxy does not translate between API formats, so not every model works with every agent.
+
 ## Quick start
 
 ```sh
@@ -54,17 +66,6 @@ Anything that changes your billing or an agent's configuration asks `y/n` first.
 | `r` | Refresh |
 | `pgup` `pgdn` | Page through a tab that does not fit the terminal |
 | `q` twice, or `ctrl+c` | Quit |
-
-## Agents
-
-| Agent | Proxy endpoint |
-| --- | --- |
-| [Claude Code](https://claude.com/claude-code) | `/v1/messages` |
-| Codex CLI | `/v1/responses` |
-| [Pi](https://pi.dev) | `/v1/messages` |
-| Goose | `/v1/messages` |
-
-Install the agent itself first; the `agents` tab shows the command, and `c` copies it. The proxy does not translate between API formats, so the model you choose must be served on the agent's endpoint.
 
 ## What pays for a request
 
