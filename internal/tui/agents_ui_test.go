@@ -14,7 +14,7 @@ import (
 func agentsApp(t *testing.T) *App {
 	t.Helper()
 	bin := t.TempDir()
-	for _, name := range []string{"claude", "codex", "opencode", "goose"} {
+	for _, name := range []string{"claude", "codex", "pi", "goose"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}

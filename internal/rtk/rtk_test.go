@@ -80,6 +80,14 @@ func TestStatusFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(r.home, ".codex", "AGENTS.md"), []byte("@/x/.codex/RTK.md\n"), 0o600)
+	if st := r.piHook(); st != HookOff {
+		t.Errorf("pi hook without the extension = %v, want off", st)
+	}
+	ext := filepath.Join(r.home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(ext, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(ext, "rtk.ts"), nil, 0o600)
 
 	st := r.Status(context.Background())
 	if !st.Installed() || st.Version != "0.42.4" || st.Err != "" {
@@ -88,7 +96,7 @@ func TestStatusFull(t *testing.T) {
 	if st.Savings == nil || st.Savings.SavedTokens != 38759066 || st.Savings.Commands != 24873 {
 		t.Fatalf("savings %+v", st.Savings)
 	}
-	want := map[string]HookState{"claude": HookOn, "opencode": HookOff, "codex": HookOn, "goose": HookUnsupported}
+	want := map[string]HookState{"claude": HookOn, "pi": HookOn, "codex": HookOn, "goose": HookUnsupported}
 	for k, v := range want {
 		if st.Hooks[k] != v {
 			t.Errorf("hook %s = %v, want %v", k, st.Hooks[k], v)
@@ -128,7 +136,7 @@ const dryRunClaude = `[dry-run] would prompt before patching /Users/u/.claude/se
 `
 
 func TestSetupCommand(t *testing.T) {
-	if SetupCommand("claude") != "rtk init -g --auto-patch" || SetupCommand("codex") != "rtk init -g --codex" || SetupCommand("goose") != "" {
+	if SetupCommand("claude") != "rtk init -g --auto-patch" || SetupCommand("codex") != "rtk init -g --codex" || SetupCommand("pi") != "rtk init -g --agent pi" || SetupCommand("goose") != "" {
 		t.Fatal("unexpected setup commands")
 	}
 }

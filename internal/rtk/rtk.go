@@ -113,7 +113,7 @@ func New() *Prober {
 func (r *Prober) Status(ctx context.Context) *Status {
 	st := &Status{Hooks: map[string]HookState{
 		"claude": HookUnknown, "codex": HookUnknown,
-		"opencode": HookUnknown, "goose": HookUnsupported,
+		"pi": HookUnknown, "goose": HookUnsupported,
 	}}
 	path, err := r.lookPath("rtk")
 	if err != nil {
@@ -152,6 +152,7 @@ func (r *Prober) Status(ctx context.Context) *Status {
 		applyShow(out, st.Hooks)
 	}
 	st.Hooks["codex"] = r.codexHook()
+	st.Hooks["pi"] = r.piHook()
 	return st
 }
 
@@ -189,8 +190,8 @@ func parseGain(out []byte) (*Savings, error) {
 	return doc.Summary, nil
 }
 
-// applyShow reads `rtk init --show` lines like "[ok] Hook: …" and
-// "[--] OpenCode: plugin not found".
+// applyShow reads the `rtk init --show` line "[ok] Hook: …", which is
+// Claude Code's.
 func applyShow(out []byte, hooks map[string]HookState) {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
@@ -207,11 +208,8 @@ func applyShow(out []byte, hooks map[string]HookState) {
 			state = HookOn
 		}
 		label, _, _ := strings.Cut(strings.TrimSpace(line[end+1:]), ":")
-		switch strings.ToLower(strings.TrimSpace(label)) {
-		case "hook":
+		if strings.EqualFold(strings.TrimSpace(label), "hook") {
 			hooks["claude"] = state
-		case "opencode":
-			hooks["opencode"] = state
 		}
 	}
 }
@@ -240,6 +238,23 @@ func (r *Prober) codexHook() HookState {
 	return HookOff
 }
 
+// piHook checks for the extension `rtk init -g --agent pi` installs in Pi's
+// config dir, $PI_CODING_AGENT_DIR or else ~/.pi/agent (`--show` does not
+// report it).
+func (r *Prober) piHook() HookState {
+	dir := r.getenv("PI_CODING_AGENT_DIR")
+	if dir == "" {
+		dir = filepath.Join(r.home, ".pi", "agent")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "extensions", "rtk.ts")); err != nil {
+		if os.IsNotExist(err) {
+			return HookOff
+		}
+		return HookUnknown
+	}
+	return HookOn
+}
+
 // setupArgs are the `rtk init` arguments that wire rtk into an agent:
 // global config, no interactive prompts (the TUI previews and confirms
 // instead).
@@ -247,8 +262,8 @@ func setupArgs(agentID string) []string {
 	switch agentID {
 	case "claude":
 		return []string{"init", "-g", "--auto-patch"}
-	case "opencode":
-		return []string{"init", "-g", "--opencode", "--auto-patch"}
+	case "pi":
+		return []string{"init", "-g", "--agent", "pi"}
 	case "codex":
 		return []string{"init", "-g", "--codex"}
 	}

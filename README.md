@@ -14,7 +14,7 @@
 
 </div>
 
-`zettaw` is the command line for [zettaw.ai](https://zettaw.ai). Sign in once, see what your plans and credit have left, compare model prices, and launch Claude Code, Codex, OpenCode or Goose through your zettaw account, with no provider keys to manage.
+`zettaw` is the command line for [zettaw.ai](https://zettaw.ai). Sign in once, see what your plans and credit have left, compare model prices, and launch Claude Code, Codex, Pi or Goose through your zettaw account, with no provider keys to manage.
 
 ## Quick start
 
@@ -61,7 +61,7 @@ Anything that changes your billing or an agent's configuration asks `y/n` first.
 | --- | --- |
 | [Claude Code](https://claude.com/claude-code) | `/v1/messages` |
 | Codex CLI | `/v1/responses` |
-| OpenCode | `/v1/messages` |
+| [Pi](https://pi.dev) | `/v1/messages` |
 | Goose | `/v1/messages` |
 
 Install the agent itself first; the `agents` tab shows the command, and `c` copies it. The proxy does not translate between API formats, so the model you choose must be served on the agent's endpoint.

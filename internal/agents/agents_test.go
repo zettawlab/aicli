@@ -2,7 +2,6 @@ package agents
 
 import (
 	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,7 +125,7 @@ func TestCodexCommand(t *testing.T) {
 
 func TestNeedsModel(t *testing.T) {
 	// no model picked: agents whose own default the proxy doesn't serve refuse
-	for _, id := range []string{"codex", "opencode", "goose"} {
+	for _, id := range []string{"codex", "pi", "goose"} {
 		if _, _, err := ByID(id).Command(Launch{ProxyURL: "https://p", APIKey: "ztw_k"}); err == nil {
 			t.Errorf("%s launched without a model", id)
 		}
@@ -183,81 +182,70 @@ func TestGooseUnknownLimits(t *testing.T) {
 	}
 }
 
-func TestOpenCodeCommand(t *testing.T) {
+func TestPiCommand(t *testing.T) {
 	t.Setenv("ZETTAW_API_KEY", "stale")
-	t.Setenv("OPENCODE_CONFIG", "/elsewhere/opencode.json")
-	cmd, cleanup, err := ByID("opencode").Command(Launch{ProxyURL: "https://cortex.zettaw.ai/", APIKey: "ztw_abc", Model: "glm-5-4", ContextWindow: 1_000_000, MaxOutputTokens: 131_072})
+	cmd, cleanup, err := ByID("pi").Command(Launch{ProxyURL: "https://cortex.zettaw.ai/", APIKey: "ztw_abc", Model: "glm-5-4", ContextWindow: 1_000_000, MaxOutputTokens: 131_072})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
-	if !slices.Equal(cmd.Args, []string{"opencode", "--standalone"}) {
-		t.Errorf("args = %q, want opencode --standalone", cmd.Args)
+	if len(cmd.Args) != 5 || !slices.Equal(cmd.Args[:4], []string{"pi", "--model", "zettaw/glm-5-4", "--extension"}) {
+		t.Fatalf("args = %q", cmd.Args)
 	}
-	if slices.Contains(cmd.Env, "OPENCODE_CONFIG=/elsewhere/opencode.json") {
-		t.Error("inherited OPENCODE_CONFIG not stripped")
+	if slices.Contains(cmd.Env, "ZETTAW_API_KEY=stale") || !slices.Contains(cmd.Env, "ZETTAW_API_KEY=ztw_abc") {
+		t.Error("env must carry this launch's key only")
 	}
-	for _, want := range []string{"ZETTAW_API_KEY=ztw_abc", "OPENCODE_DISABLE_FREE_MODELS=1"} {
-		if !slices.Contains(cmd.Env, want) {
-			t.Errorf("env missing %s", want)
-		}
+	path := cmd.Args[4]
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	content := openCodeContent(t, cmd.Env)
-	// the key reaches OpenCode through the environment only
-	if strings.Contains(content, "ztw_abc") {
-		t.Error("config content carries the key itself")
+	// the key reaches Pi through the environment only
+	if strings.Contains(string(src), "ztw_abc") {
+		t.Error("extension carries the key itself")
 	}
-	var cfg struct {
-		Provider map[string]struct {
-			Options map[string]string `json:"options"`
-			Models  map[string]struct {
-				Limit   map[string]int    `json:"limit"`
-				Options map[string]string `json:"options"`
-			} `json:"models"`
-		} `json:"provider"`
-		Model string `json:"model"`
+	p := piProviderConfig(t, string(src))
+	if p.BaseURL != "https://cortex.zettaw.ai" || p.APIKey != "$ZETTAW_API_KEY" || p.API != "anthropic-messages" {
+		t.Errorf("provider = %+v", p)
 	}
-	if err := json.Unmarshal([]byte(content), &cfg); err != nil {
-		t.Fatalf("config content is not JSON: %v\n%s", err, content)
+	if len(p.Models) != 1 || p.Models[0].ID != "glm-5-4" || p.Models[0].ContextWindow != 1_000_000 || p.Models[0].MaxTokens != 131_072 {
+		t.Errorf("models = %+v", p.Models)
 	}
-	if cfg.Model != "zettaw/glm-5-4" {
-		t.Errorf("model = %q, want zettaw/glm-5-4", cfg.Model)
-	}
-	route := map[string]string{"baseURL": "https://cortex.zettaw.ai/v1", "apiKey": "{env:ZETTAW_API_KEY}"}
-	p := cfg.Provider["zettaw"]
-	if !maps.Equal(p.Options, route) {
-		t.Errorf("provider options = %v, want %v", p.Options, route)
-	}
-	// routing repeated on the model, where it beats anything in a user config
-	m := p.Models["glm-5-4"]
-	if !maps.Equal(m.Options, route) {
-		t.Errorf("model options = %v, want %v", m.Options, route)
-	}
-	if want := map[string]int{"context": 1_000_000, "output": 131_072}; !maps.Equal(m.Limit, want) {
-		t.Errorf("model limit = %v, want %v", m.Limit, want)
+	cleanup()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("extension file left behind: %v", err)
 	}
 }
 
-func TestOpenCodeUnknownLimits(t *testing.T) {
-	content := openCodeContent(t, ByID("opencode").Env(Launch{ProxyURL: "https://p/", APIKey: "ztw_k", Model: `we"ird`}))
-	// unknown limits stay empty, and the base URL keeps a single slash
-	for _, want := range []string{`"limit": {}`, `"baseURL":"https://p/v1"`, `"we\"ird": {`} {
-		if !strings.Contains(content, want) {
-			t.Errorf("config content missing %s:\n%s", want, content)
-		}
+func TestPiUnknownLimits(t *testing.T) {
+	p := piProviderConfig(t, piExtension(Launch{ProxyURL: "https://p", APIKey: "ztw_k", Model: `we"ird`}))
+	// Pi sends "max_tokens": null for a model without limits
+	if m := p.Models[0]; m.ID != `we"ird` || m.ContextWindow <= 0 || m.MaxTokens <= 0 {
+		t.Errorf("model = %+v", m)
 	}
 }
 
-// openCodeContent returns the OPENCODE_CONFIG_CONTENT value of env.
-func openCodeContent(t *testing.T, env []string) string {
+type piConfig struct {
+	BaseURL string `json:"baseUrl"`
+	APIKey  string `json:"apiKey"`
+	API     string `json:"api"`
+	Models  []struct {
+		ID            string `json:"id"`
+		ContextWindow int    `json:"contextWindow"`
+		MaxTokens     int    `json:"maxTokens"`
+	} `json:"models"`
+}
+
+// piProviderConfig returns the provider the extension source registers.
+func piProviderConfig(t *testing.T, src string) (p piConfig) {
 	t.Helper()
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "OPENCODE_CONFIG_CONTENT="); ok {
-			return v
-		}
+	_, rest, ok := strings.Cut(src, `pi.registerProvider("zettaw", `)
+	if !ok {
+		t.Fatalf("extension registers no zettaw provider:\n%s", src)
 	}
-	t.Fatal("env missing OPENCODE_CONFIG_CONTENT")
-	return ""
+	if err := json.NewDecoder(strings.NewReader(rest)).Decode(&p); err != nil {
+		t.Fatalf("provider is not JSON: %v\n%s", err, src)
+	}
+	return p
 }
 
 func TestGooseProbe(t *testing.T) {
