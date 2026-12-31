@@ -1,4 +1,4 @@
-// credit_ui.go is what credit pays for: choosing a model that no held plan
+// credit_ui.go is what credit pays for: choosing a model that no held package
 // includes, and the extra usage switch that lets credit pay for it.
 package tui
 
@@ -19,9 +19,9 @@ type extraUsageMsg struct {
 	err    error
 }
 
-// holdsPlan reports whether the user is known to hold a plan. Extra usage only
-// matters then: without a plan, credit always pays.
-func (a *App) holdsPlan() bool { return a.usage != nil && len(a.usage.Plans) > 0 }
+// holdsPackage reports whether the user is known to hold a package. Extra usage only
+// matters then: without a package, credit always pays.
+func (a *App) holdsPackage() bool { return a.usage != nil && len(a.usage.Packages) > 0 }
 
 // chooseModel saves m as the model for launched agents. Any model can be
 // chosen; when nothing would pay for it, the user is asked to turn on extra
@@ -39,8 +39,8 @@ func (a *App) chooseModel(m auth.Model) tea.Cmd {
 		on := true
 		a.askExtra = &on
 	case auth.PayerFree:
-		if a.needsPlan(m) {
-			set += " — free once you have bought a plan"
+		if a.needsPackage(m) {
+			set += " — free once you have bought a package"
 		}
 	case auth.PayerCredit:
 		if a.credit != nil && a.credit.Balance <= 0 {
@@ -53,7 +53,7 @@ func (a *App) chooseModel(m auth.Model) tea.Cmd {
 
 // usageKey routes a key press on the focused usage tab.
 func (a *App) usageKey(key string) (bool, tea.Cmd) {
-	if key != "e" || !a.holdsPlan() || a.credit == nil || a.savingExtra {
+	if key != "e" || !a.holdsPackage() || a.credit == nil || a.savingExtra {
 		return false, nil
 	}
 	on := !a.credit.ExtraUsage
@@ -115,10 +115,10 @@ func (a *App) viewExtraQuestion(w int) string {
 	if a.askExtra == nil {
 		return ""
 	}
-	title, text := "turn extra usage off?", "Requests that your plans cannot pay for are refused."
+	title, text := "turn extra usage off?", "Requests that your packages cannot pay for are refused."
 	if *a.askExtra {
 		title = "turn extra usage on?"
-		text = "Credit then pays for every request your plans cannot: models they do not include, " +
+		text = "Credit then pays for every request your packages cannot: models they do not include, " +
 			"and any model once their usage is used up."
 		if c := a.credit; c != nil {
 			text += " Your balance is " + money(c.Balance, c.Currency)
@@ -132,9 +132,9 @@ func (a *App) viewExtraQuestion(w int) string {
 			}
 		}
 	}
-	if m := a.chosenModel(); m != nil && a.payer(*m) != auth.PayerPlan && a.payer(*m) != auth.PayerFree {
+	if m := a.chosenModel(); m != nil && a.payer(*m) != auth.PayerPackage && a.payer(*m) != auth.PayerFree {
 		if *a.askExtra {
-			title = m.Name + " is not in your plans — " + title
+			title = m.Name + " is not in your packages — " + title
 		} else {
 			text += " That includes " + m.Name + ", your chosen model."
 		}
@@ -163,15 +163,15 @@ func (a *App) chosenModel() *auth.Model {
 // payerLabel is the models list's column for what pays for m.
 func (a *App) payerLabel(m auth.Model) string {
 	switch a.payer(m) {
-	case auth.PayerPlan:
-		return SuccessStyle.Render(pad("in plan", payerLabelW))
+	case auth.PayerPackage:
+		return SuccessStyle.Render(pad("in package", payerLabelW))
 	case auth.PayerCredit:
 		return WarnStyle.Render(pad("uses credit", payerLabelW))
 	case auth.PayerNone:
-		return DimStyle.Render(pad("not in plan", payerLabelW))
+		return DimStyle.Render(pad("not in package", payerLabelW))
 	case auth.PayerFree:
-		if a.needsPlan(m) {
-			return DimStyle.Render(pad("needs plan", payerLabelW))
+		if a.needsPackage(m) {
+			return DimStyle.Render(pad("needs package", payerLabelW))
 		}
 		return SuccessStyle.Render(pad("free", payerLabelW))
 	}
@@ -179,4 +179,4 @@ func (a *App) payerLabel(m auth.Model) string {
 }
 
 // payerLabelW is the width of the widest payerLabel.
-const payerLabelW = 11
+const payerLabelW = 14

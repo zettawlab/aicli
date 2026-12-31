@@ -8,7 +8,7 @@ import (
 	"github.com/zettawlab/aicli/internal/config"
 )
 
-// modelsApp holds plans with glm-5-4 but not gpt-5-6, the pricier model.
+// modelsApp holds packages with glm-5-4 but not gpt-5-6, the pricier model.
 func modelsApp(t *testing.T, credit string) *App {
 	t.Helper()
 	model := func(id string, price float64) auth.Model {
@@ -24,14 +24,14 @@ func modelsApp(t *testing.T, credit string) *App {
 
 const creditOn = `{"currency":"USD","concurrency":{"current":0,"limit":10}}`
 
-func TestChooseModelOutsidePlans(t *testing.T) {
+func TestChooseModelOutsidePackages(t *testing.T) {
 	a := modelsApp(t, "null")
-	wantIn(t, a.View(), "not in plan", "in plan")
+	wantIn(t, a.View(), "not in package", "in package")
 	press(a, "enter")
 	if s, err := config.LoadSettings(a.settingsPath); err != nil || s.Model != "gpt-5-6" {
 		t.Fatalf("saved %q, %v; want gpt-5-6", s.Model, err)
 	}
-	wantIn(t, a.viewModels(), "gpt-5-6 is not in your plans", "turn extra usage on?", "once their usage is used up", "$5, with no monthly limit")
+	wantIn(t, a.viewModels(), "gpt-5-6 is not in your packages", "turn extra usage on?", "once their usage is used up", "$5, with no monthly limit")
 
 	press(a, "enter") // only y confirms
 	if a.savingExtra {
@@ -41,7 +41,7 @@ func TestChooseModelOutsidePlans(t *testing.T) {
 	if a.savingExtra || a.askExtra != nil || a.modelName() != "gpt-5-6" {
 		t.Fatalf("n: saving = %v, model = %q", a.savingExtra, a.modelName())
 	}
-	wantIn(t, a.viewAgents(), "not in plan, extra usage is off")
+	wantIn(t, a.viewAgents(), "not in package, extra usage is off")
 
 	press(a, "enter", "y")
 	if !a.savingExtra {
@@ -68,9 +68,9 @@ func TestChooseModelCreditPays(t *testing.T) {
 	}
 }
 
-func TestDefaultModelPrefersPlan(t *testing.T) {
+func TestDefaultModelPrefersPackage(t *testing.T) {
 	if got := modelsApp(t, creditOn).modelName(); got != "glm-5-4" {
-		t.Errorf("default = %q, want the plan's model rather than one that spends credit", got)
+		t.Errorf("default = %q, want the package's model rather than one that spends credit", got)
 	}
 }
 
@@ -86,8 +86,8 @@ func TestExtraUsageSwitch(t *testing.T) {
 	}
 
 	a = modelsApp(t, "null")
-	a.usage.Plans, a.tab, a.sel = nil, tabUsage, tabUsage
+	a.usage.Packages, a.tab, a.sel = nil, tabUsage, tabUsage
 	if press(a, "e"); a.askExtra != nil {
-		t.Error("offered extra usage without a plan, where credit always pays")
+		t.Error("offered extra usage without a package, where credit always pays")
 	}
 }

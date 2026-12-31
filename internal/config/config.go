@@ -14,7 +14,7 @@ type Config struct {
 	APIBaseURL string
 	// ProxyURL is the AI proxy endpoint the CLI checks for availability.
 	ProxyURL string
-	// ConsoleURL is the web console, where plans are bought.
+	// ConsoleURL is the web console, where packages are bought.
 	ConsoleURL string
 	// Issuer is the OIDC issuer URL of the zettaw IdP (Logto).
 	Issuer string

@@ -1,5 +1,5 @@
-// plans.go covers the plan catalog and the caller's subscriptions: what is
-// sold, what the caller holds, and whether a held plan renews.
+// packages.go covers the package catalog and the caller's subscriptions: what is
+// sold, what the caller holds, and whether a held package renews.
 package auth
 
 import (
@@ -12,13 +12,30 @@ import (
 	"time"
 )
 
-// shortPlanDays is the longest plan whose included usage covers the whole
-// period. Such a plan ends or renews as soon as its usage is used up; a longer
-// one gets its usage again every 30 days and never ends early.
-const shortPlanDays = 30
+// shortPackageDays is the longest package whose allowances are for the whole
+// period. Such a package ends or renews as soon as the last one is used up; a
+// longer one gets them all again every 30 days and never ends early.
+const shortPackageDays = 30
 
-// Plan is a plan on sale. Price is charged once for PeriodDays.
-type Plan struct {
+// AllowanceSplit is how a package's usage is split into allowances, used one
+// after another. RefillHours is the least time from the start of one to the
+// start of the next; nil with a single allowance.
+type AllowanceSplit struct {
+	AllowanceCount int  `json:"allowance_count"`
+	RefillHours    *int `json:"refill_hours"`
+}
+
+// Resets is how many times the usage starts again: every allowance but the
+// first.
+func (s AllowanceSplit) Resets() int { return max(s.AllowanceCount-1, 0) }
+
+// IsLong reports whether a package of this many days gets its allowances again
+// every 30 days, rather than once for the whole period.
+func IsLong(periodDays int) bool { return periodDays > shortPackageDays }
+
+// Package is a package on sale. Price is charged once for PeriodDays.
+type Package struct {
+	AllowanceSplit
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
@@ -40,11 +57,11 @@ const (
 	RenewalWillRenew           RenewalOutlook = "will_renew"
 	RenewalInsufficientBalance RenewalOutlook = "insufficient_balance"
 	RenewalAutoRenewOff        RenewalOutlook = "auto_renew_off"
-	RenewalPlanUnavailable     RenewalOutlook = "plan_unavailable"
+	RenewalPackageUnavailable  RenewalOutlook = "package_unavailable"
 )
 
 // Renewal is the outlook for the end of the current period. Price is the
-// plan's latest price, which can differ from what was paid; Shortfall is what
+// package's latest price, which can differ from what was paid; Shortfall is what
 // the credit balance lacks to cover it.
 type Renewal struct {
 	Price     float64        `json:"price"`
@@ -53,12 +70,13 @@ type Renewal struct {
 	Outlook   RenewalOutlook `json:"outlook"`
 }
 
-// Subscription is a plan the caller holds, as it was bought. Renewal is nil
+// Subscription is a package the caller holds, as it was bought. Renewal is nil
 // when the server cannot compute it right now.
 type Subscription struct {
+	AllowanceSplit
 	ID                 string    `json:"id"`
-	PlanID             string    `json:"plan_id"`
-	PlanName           string    `json:"plan_name"`
+	PackageID          string    `json:"package_id"`
+	PackageName        string    `json:"package_name"`
 	PriceAmount        float64   `json:"price_amount"`
 	PriceCurrency      string    `json:"price_currency"`
 	PeriodDays         int       `json:"period_days"`
@@ -69,23 +87,23 @@ type Subscription struct {
 	Renewal            *Renewal  `json:"renewal"`
 }
 
-// EndsWhenUsedUp reports whether the period is also over once the included
-// usage is used up, so a renewal can be charged before EndsAt.
-func (s *Subscription) EndsWhenUsedUp() bool { return s.PeriodDays <= shortPlanDays }
+// EndsWhenUsedUp reports whether the period is also over once the last
+// allowance is used up, so a renewal can be charged before EndsAt.
+func (s *Subscription) EndsWhenUsedUp() bool { return !IsLong(s.PeriodDays) }
 
-// Renews reports whether the plan is expected to renew when its period is over.
+// Renews reports whether the package is expected to renew when its period is over.
 func (s *Subscription) Renews() bool {
 	return s.Renewal != nil && s.Renewal.Outlook == RenewalWillRenew
 }
 
-// FetchPlans returns every plan on sale, in display order. Sent with the
+// FetchPackages returns every package on sale, in display order. Sent with the
 // caller's token, so SoldOut is computed for them.
-func (c *Client) FetchPlans(ctx context.Context) ([]Plan, error) {
+func (c *Client) FetchPackages(ctx context.Context) ([]Package, error) {
 	var body struct {
-		Data []Plan `json:"data"`
+		Data []Package `json:"data"`
 	}
-	if err := c.getJSON(ctx, "/v1/plans", &body); err != nil {
-		return nil, fmt.Errorf("auth: plans: %w", err)
+	if err := c.getJSON(ctx, "/v1/packages", &body); err != nil {
+		return nil, fmt.Errorf("auth: packages: %w", err)
 	}
 	return body.Data, nil
 }
@@ -126,7 +144,7 @@ func (c *Client) SetAutoRenew(ctx context.Context, id string, on bool) (*Subscri
 	return &sub, nil
 }
 
-// CheckoutURL is the web page where the caller buys a plan.
-func (c *Client) CheckoutURL(planID string) string {
-	return c.cfg.ConsoleURL + "/checkout/" + url.PathEscape(planID)
+// CheckoutURL is the web page where the caller buys a package.
+func (c *Client) CheckoutURL(packageID string) string {
+	return c.cfg.ConsoleURL + "/checkout/" + url.PathEscape(packageID)
 }

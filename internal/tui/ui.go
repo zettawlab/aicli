@@ -4,10 +4,12 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // kvLabelW is the label column width shared by every label/value row, so
@@ -55,33 +57,48 @@ func (a *App) copyFlash(text, what string) tea.Cmd {
 	return a.flash(what+" sent to terminal clipboard (OSC 52)", false)
 }
 
-// usageBar renders a 0–100 percentage as a bar colored by how full it is:
-// green below 70%, amber to 90%, red above.
-func usageBar(pct float64, slots int) string {
-	pct = min(max(pct, 0), 100)
-	filled := int(pct/100*float64(slots) + 0.5)
-	if pct > 0 && filled == 0 {
-		filled = 1
+// percentLeft turns a used percentage into the whole percentage left, 0-100. It
+// is 0 only when nothing is left.
+func percentLeft(used float64) int {
+	left := int(math.Round(100 - min(max(used, 0), 100)))
+	if used < 100 {
+		return max(left, 1)
 	}
-	style := SuccessStyle
-	switch {
-	case pct >= 90:
-		style = ErrorStyle
-	case pct >= 70:
-		style = WarnStyle
+	return left
+}
+
+// leftBar draws what is left of an allowance: full when it is fresh, and
+// draining with use.
+func leftBar(used float64, slots int) string {
+	left := percentLeft(used)
+	filled := (left*slots + 50) / 100
+	if left > 0 {
+		filled = max(filled, 1)
 	}
-	return style.Render(strings.Repeat("▰", filled)) +
+	return leftStyle(used).Render(strings.Repeat("▰", filled)) +
 		DimStyle.Render(strings.Repeat("▱", slots-filled))
 }
 
-// pctStyle colors a percentage with the same thresholds as usageBar.
-func pctStyle(pct float64) string {
-	s := fmt.Sprintf("%5.1f%%", pct)
+// leftStyle is green, amber from 60% used, and red from 90%, as in the web
+// console.
+func leftStyle(used float64) lipgloss.Style {
 	switch {
-	case pct >= 90:
-		return ErrorStyle.Render(s)
-	case pct >= 70:
-		return WarnStyle.Render(s)
+	case used >= 90:
+		return ErrorStyle
+	case used >= 60:
+		return WarnStyle
+	}
+	return SuccessStyle
+}
+
+// leftLabelW is the width of leftLabel.
+const leftLabelW = 9
+
+// leftLabel is " 61% left", in the bar's color once usage runs low.
+func leftLabel(used float64) string {
+	s := fmt.Sprintf("%3d%% left", percentLeft(used))
+	if used >= 60 {
+		return leftStyle(used).Render(s)
 	}
 	return s
 }

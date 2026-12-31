@@ -210,11 +210,11 @@ func (a *App) sidebarStatus() []string {
 	}
 	out := []string{"  " + DimStyle.Render(a.userFullName())}
 	// several names do not fit the sidebar; the usage tab lists them
-	if a.usage != nil && len(a.usage.Plans) > 1 {
-		return append(out, "  "+CodeStyle.Render(fmt.Sprintf("%d plans", len(a.usage.Plans))))
+	if a.usage != nil && len(a.usage.Packages) > 1 {
+		return append(out, "  "+CodeStyle.Render(fmt.Sprintf("%d packages", len(a.usage.Packages))))
 	}
-	if name := a.planName(); name != "" {
-		return append(out, "  "+DimStyle.Render("plan ")+CodeStyle.Render(name))
+	if name := a.packageName(); name != "" {
+		return append(out, "  "+CodeStyle.Render(name)) // no room for a label
 	}
 	if a.credit != nil {
 		return append(out, "  "+DimStyle.Render("credit ")+CodeStyle.Render(money(a.credit.Balance, a.credit.Currency)))

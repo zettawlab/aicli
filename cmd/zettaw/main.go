@@ -1,4 +1,4 @@
-// Command zettaw is the CLI app for zettaw.ai: login, usage, plans, checkout.
+// Command zettaw is the CLI app for zettaw.ai: login, usage, packages, checkout.
 package main
 
 import (

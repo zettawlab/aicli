@@ -1,5 +1,5 @@
-// plans_ui.go is the plans tab: the plans the user holds, then the others on
-// sale. Enter on a held plan turns auto-renew on or off after a "y"; enter on
+// packages_ui.go is the packages tab: the packages the user holds, then the others on
+// sale. Enter on a held package turns auto-renew on or off after a "y"; enter on
 // another opens its checkout page in the browser, where it is paid for.
 package tui
 
@@ -17,9 +17,9 @@ import (
 	"github.com/zettawlab/aicli/internal/auth"
 )
 
-// plansState is the plans tab. catalog and subs are nil until loaded.
-type plansState struct {
-	catalog []auth.Plan
+// packagesState is the packages tab. catalog and subs are nil until loaded.
+type packagesState struct {
+	catalog []auth.Package
 	subs    []auth.Subscription
 	err     string // last fetch error, "" when fine
 	sel     int    // highlighted row
@@ -39,37 +39,44 @@ type autoRenewMsg struct {
 	err error
 }
 
-// planRow is one line of the tab: a held plan (sub set; plan nil once it is no
-// longer sold), or a plan on sale.
-type planRow struct {
-	sub  *auth.Subscription
-	plan *auth.Plan
+// packageRow is one line of the tab: a held package (sub set; pkg nil once it is no
+// longer sold), or a package on sale.
+type packageRow struct {
+	sub *auth.Subscription
+	pkg *auth.Package
 }
 
-func (r planRow) name() string {
+func (r packageRow) name() string {
 	if r.sub != nil {
-		return r.sub.PlanName
+		return r.sub.PackageName
 	}
-	return r.plan.Name
+	return r.pkg.Name
 }
 
-// price is what the current period cost, or what the plan costs to buy.
-func (r planRow) price() string {
+// price is what the current period cost, or what the package costs to buy.
+func (r packageRow) price() string {
 	if r.sub != nil {
 		return money(r.sub.PriceAmount, r.sub.PriceCurrency)
 	}
-	return money(r.plan.Price, r.plan.Currency)
+	return money(r.pkg.Price, r.pkg.Currency)
 }
 
-func (r planRow) days() int {
+func (r packageRow) split() auth.AllowanceSplit {
+	if r.sub != nil {
+		return r.sub.AllowanceSplit
+	}
+	return r.pkg.AllowanceSplit
+}
+
+func (r packageRow) days() int {
 	if r.sub != nil {
 		return r.sub.PeriodDays
 	}
-	return r.plan.PeriodDays
+	return r.pkg.PeriodDays
 }
 
 // loaded applies a fetch; a failed part keeps the last good data.
-func (p *plansState) loaded(catalog []auth.Plan, subs []auth.Subscription, err error) {
+func (p *packagesState) loaded(catalog []auth.Package, subs []auth.Subscription, err error) {
 	if catalog != nil {
 		p.catalog = catalog
 	}
@@ -84,7 +91,7 @@ func (p *plansState) loaded(catalog []auth.Plan, subs []auth.Subscription, err e
 }
 
 // sub returns the held subscription with this id, or nil.
-func (p *plansState) sub(id string) *auth.Subscription {
+func (p *packagesState) sub(id string) *auth.Subscription {
 	for i := range p.subs {
 		if p.subs[i].ID == id {
 			return &p.subs[i]
@@ -93,30 +100,30 @@ func (p *plansState) sub(id string) *auth.Subscription {
 	return nil
 }
 
-// rows lists the held plans, then the plans on sale the user does not hold.
-func (p *plansState) rows() []planRow {
-	var rows []planRow
+// rows lists the held packages, then the packages on sale the user does not hold.
+func (p *packagesState) rows() []packageRow {
+	var rows []packageRow
 	held := map[string]bool{}
 	for i := range p.subs {
 		s := &p.subs[i]
-		held[s.PlanID] = true
-		row := planRow{sub: s}
-		if j := slices.IndexFunc(p.catalog, func(c auth.Plan) bool { return c.ID == s.PlanID }); j >= 0 {
-			row.plan = &p.catalog[j]
+		held[s.PackageID] = true
+		row := packageRow{sub: s}
+		if j := slices.IndexFunc(p.catalog, func(c auth.Package) bool { return c.ID == s.PackageID }); j >= 0 {
+			row.pkg = &p.catalog[j]
 		}
 		rows = append(rows, row)
 	}
 	for i := range p.catalog {
 		if !held[p.catalog[i].ID] {
-			rows = append(rows, planRow{plan: &p.catalog[i]})
+			rows = append(rows, packageRow{pkg: &p.catalog[i]})
 		}
 	}
 	return rows
 }
 
-// plansKey routes a key press on the focused plans tab.
-func (a *App) plansKey(key string) (bool, tea.Cmd) {
-	p := &a.plans
+// packagesKey routes a key press on the focused packages tab.
+func (a *App) packagesKey(key string) (bool, tea.Cmd) {
+	p := &a.packages
 	if key == "ctrl+c" {
 		return false, nil
 	}
@@ -146,23 +153,23 @@ func (a *App) plansKey(key string) (bool, tea.Cmd) {
 		}
 		row := rows[p.sel]
 		if s := row.sub; s != nil {
-			if !s.AutoRenew && s.Renewal != nil && s.Renewal.Outlook == auth.RenewalPlanUnavailable {
-				return true, a.flash(s.PlanName+" is no longer sold, so it cannot renew", true)
+			if !s.AutoRenew && s.Renewal != nil && s.Renewal.Outlook == auth.RenewalPackageUnavailable {
+				return true, a.flash(s.PackageName+" is no longer sold, so it cannot renew", true)
 			}
 			p.confirm = &autoRenewChange{sub: *s, on: !s.AutoRenew}
 			return true, nil
 		}
-		if row.plan.SoldOut {
-			return true, a.flash(row.plan.Name+" is sold out", true)
+		if row.pkg.SoldOut {
+			return true, a.flash(row.pkg.Name+" is sold out", true)
 		}
-		return true, a.openCheckout(row.plan)
+		return true, a.openCheckout(row.pkg)
 	}
 	return false, nil
 }
 
-// openCheckout opens the plan's checkout page, or copies its link when no
+// openCheckout opens the package's checkout page, or copies its link when no
 // browser can be opened.
-func (a *App) openCheckout(p *auth.Plan) tea.Cmd {
+func (a *App) openCheckout(p *auth.Package) tea.Cmd {
 	link := a.auth.CheckoutURL(p.ID)
 	if a.cfg.OpenURL == nil || a.cfg.OpenURL(link) != nil {
 		return a.copyFlash(link, "checkout link")
@@ -183,7 +190,7 @@ func (a *App) setAutoRenewCmd(id string, on bool) tea.Cmd {
 // autoRenewDone applies the result of an auto-renew change. After an error the
 // tab reloads: the subscription may have ended meanwhile.
 func (a *App) autoRenewDone(m autoRenewMsg) (tea.Model, tea.Cmd) {
-	a.plans.saving = false
+	a.packages.saving = false
 	if a.state != viewLoggedIn {
 		return a, nil
 	}
@@ -194,19 +201,19 @@ func (a *App) autoRenewDone(m autoRenewMsg) (tea.Model, tea.Cmd) {
 		a.refreshing = true
 		return a, tea.Batch(a.flash(m.err.Error(), true), a.fetchUsageCmd())
 	}
-	if s := a.plans.sub(m.sub.ID); s != nil {
+	if s := a.packages.sub(m.sub.ID); s != nil {
 		*s = *m.sub
 	}
 	state := "off"
 	if m.sub.AutoRenew {
 		state = "on"
 	}
-	return a, a.flash("auto-renew is "+state+" for "+m.sub.PlanName, false)
+	return a, a.flash("auto-renew is "+state+" for "+m.sub.PackageName, false)
 }
 
-// plansHint is the footer for the focused plans tab.
-func (a *App) plansHint() string {
-	p := &a.plans
+// packagesHint is the footer for the focused packages tab.
+func (a *App) packagesHint() string {
+	p := &a.packages
 	if p.confirm != nil {
 		return "y confirm · n cancel"
 	}
@@ -217,38 +224,38 @@ func (a *App) plansHint() string {
 			action = "enter turn auto-renew off · "
 		case row.sub != nil:
 			action = "enter turn auto-renew on · "
-		case !row.plan.SoldOut:
+		case !row.pkg.SoldOut:
 			action = "enter buy in browser · "
 		}
 	}
 	return "↑ ↓ select · " + action + "r refresh · ← menu"
 }
 
-// viewPlans renders the plans tab: one line per plan, then the details of the
+// viewPackages renders the packages tab: one line per package, then the details of the
 // selected one. The list scrolls so that the details stay on screen.
-func (a *App) viewPlans() string {
-	p := &a.plans
+func (a *App) viewPackages() string {
+	p := &a.packages
 	var b strings.Builder
-	b.WriteString(TitleStyle.Render("plans"))
+	b.WriteString(TitleStyle.Render("packages"))
 	b.WriteString("\n")
 	rows := p.rows()
 	if len(rows) == 0 {
 		switch {
 		case p.err != "":
-			b.WriteString(ErrorStyle.Render("couldn't load plans: "+p.err) + "\n")
+			b.WriteString(ErrorStyle.Render("couldn't load packages: "+p.err) + "\n")
 			b.WriteString(DimStyle.Render("press r to retry"))
 		case p.catalog == nil:
 			b.WriteString(DimStyle.Render("loading…"))
 		default:
-			b.WriteString(DimStyle.Render("no plans on sale right now"))
+			b.WriteString(DimStyle.Render("no packages on sale right now"))
 		}
 		return b.String()
 	}
 
-	details := a.planDetails(rows[p.sel])
+	details := a.packageDetails(rows[p.sel])
 
 	const colPrice, colDays = 9, 8
-	colName := len("plan")
+	colName := len("package")
 	for _, r := range rows {
 		colName = max(colName, runewidth.StringWidth(r.name()))
 	}
@@ -264,7 +271,7 @@ func (a *App) viewPlans() string {
 	if to-from < len(rows) {
 		scrolled = listRange(from, to, len(rows))
 	}
-	fmt.Fprintf(&b, "    %s %s %s %s\n", DimStyle.Render(pad("plan", colName)),
+	fmt.Fprintf(&b, "    %s %s %s %s\n", DimStyle.Render(pad("package", colName)),
 		DimStyle.Render(pad("price", colPrice)), DimStyle.Render(pad("length", colDays)), DimStyle.Render(scrolled))
 	for i := from; i < to; i++ {
 		r := rows[i]
@@ -275,36 +282,36 @@ func (a *App) viewPlans() string {
 		marker, name := DimStyle.Render("○ "), CodeStyle
 		if r.sub != nil {
 			marker = SuccessStyle.Render("● ")
-		} else if r.plan.SoldOut {
+		} else if r.pkg.SoldOut {
 			name = DimStyle
 		}
 		fmt.Fprintf(&b, "%s%s%s %s %s %s\n", cursor, marker,
 			name.Render(pad(runewidth.Truncate(r.name(), colName, "…"), colName)),
 			pad(r.price(), colPrice), DimStyle.Render(pad(fmt.Sprintf("%d days", r.days()), colDays)),
-			planStatus(r))
+			packageStatus(r))
 	}
 	b.WriteString("\n" + details)
 	return b.String()
 }
 
-// planStatus is the last column: when a held plan ends or renews, or whether
-// a plan is sold out.
-func planStatus(r planRow) string {
+// packageStatus is the last column: when a held package ends or renews, or whether
+// a package is sold out.
+func packageStatus(r packageRow) string {
 	switch {
 	case r.sub != nil && r.sub.Renews():
 		return SuccessStyle.Render("renews in " + until(r.sub.EndsAt))
 	case r.sub != nil:
 		return WarnStyle.Render("ends in " + until(r.sub.EndsAt))
-	case r.plan.SoldOut:
+	case r.pkg.SoldOut:
 		return DimStyle.Render("sold out")
 	}
 	return ""
 }
 
-// planDetails describes the selected plan, or asks to confirm an auto-renew
+// packageDetails describes the selected package, or asks to confirm an auto-renew
 // change.
-func (a *App) planDetails(r planRow) string {
-	p := &a.plans
+func (a *App) packageDetails(r packageRow) string {
+	p := &a.packages
 	w := a.contentWidth()
 	var b strings.Builder
 	if c := p.confirm; c != nil {
@@ -322,19 +329,22 @@ func (a *App) planDetails(r planRow) string {
 		}
 		kvWrap(&b, "auto-renew", text, w, style)
 	}
-	if r.plan != nil && r.plan.Description != "" {
-		for _, l := range wrapWords(r.plan.Description, w-4) {
+	if r.pkg != nil && r.pkg.Description != "" {
+		for _, l := range wrapWords(r.pkg.Description, w-4) {
 			b.WriteString("  " + DimStyle.Render(l) + "\n")
 		}
 	}
-	if models := a.planModels(r); len(models) > 0 {
+	if models := a.packageModels(r); len(models) > 0 {
 		kvWrap(&b, "models", strings.Join(models, ", "), w, CodeStyle)
+	}
+	if text := resetsText(r.split(), r.days()); text != "" {
+		kvWrap(&b, "resets", text, w, CodeStyle)
 	}
 	parallel, features := 0, []string(nil)
 	if r.sub != nil {
 		parallel = r.sub.ConcurrentRequests
 	} else {
-		parallel, features = r.plan.Limits.ConcurrentRequests, r.plan.Features
+		parallel, features = r.pkg.Limits.ConcurrentRequests, r.pkg.Features
 	}
 	kv(&b, "parallel", fmt.Sprintf("%d", parallel)+DimStyle.Render(" requests at once"))
 	for i, f := range features {
@@ -350,14 +360,14 @@ func (a *App) planDetails(r planRow) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// planModels are the models a plan pays for. The usage snapshot covers a held
-// plan that is no longer sold.
-func (a *App) planModels(r planRow) []string {
-	if r.plan != nil {
-		return r.plan.Limits.AllowedModels
+// packageModels are the models a package pays for. The usage snapshot covers a held
+// package that is no longer sold.
+func (a *App) packageModels(r packageRow) []string {
+	if r.pkg != nil {
+		return r.pkg.Limits.AllowedModels
 	}
 	if a.usage != nil {
-		for _, u := range a.usage.Plans {
+		for _, u := range a.usage.Packages {
 			if u.SubscriptionID == r.sub.ID {
 				return u.AllowedModels
 			}
@@ -366,7 +376,28 @@ func (a *App) planModels(r planRow) []string {
 	return nil
 }
 
-// renewalText says what happens when a held plan's period is over.
+// resetsText says how often a package's usage starts again; "" when it never
+// does.
+func resetsText(s auth.AllowanceSplit, days int) string {
+	text := ""
+	if n := s.Resets(); n > 0 {
+		text = fmt.Sprintf("%d — full usage again", n)
+		if h := s.RefillHours; h != nil && *h == 1 {
+			text += ", every hour at most"
+		} else if h != nil {
+			text += fmt.Sprintf(", every %d hours at most", *h)
+		}
+	}
+	switch {
+	case !auth.IsLong(days):
+		return text
+	case text == "":
+		return "every 30 days"
+	}
+	return text + "; all again every 30 days"
+}
+
+// renewalText says what happens when a held package's period is over.
 func renewalText(s *auth.Subscription) (string, lipgloss.Style) {
 	r := s.Renewal
 	if r == nil {
@@ -379,38 +410,42 @@ func renewalText(s *auth.Subscription) (string, lipgloss.Style) {
 	case auth.RenewalWillRenew:
 		return "on — credit pays " + money(r.Price, r.Currency) + " when the period is over", SuccessStyle
 	case auth.RenewalInsufficientBalance:
-		return "on — but credit is " + money(r.Shortfall, r.Currency) + " short, so the plan will end", WarnStyle
-	case auth.RenewalPlanUnavailable:
-		return "not possible — this plan is no longer sold", WarnStyle
+		return "on — but credit is " + money(r.Shortfall, r.Currency) + " short, so the package will end", WarnStyle
+	case auth.RenewalPackageUnavailable:
+		return "not possible — this package is no longer sold", WarnStyle
 	}
-	return "off — the plan ends when the period is over", DimStyle
+	return "off — the package ends when the period is over", DimStyle
 }
 
 func confirmTitle(c *autoRenewChange) string {
 	if c.on {
-		return "turn auto-renew on for " + c.sub.PlanName + "?"
+		return "turn auto-renew on for " + c.sub.PackageName + "?"
 	}
-	return "turn auto-renew off for " + c.sub.PlanName + "?"
+	return "turn auto-renew off for " + c.sub.PackageName + "?"
 }
 
-// confirmText spells out what a change does to the user's money or plan.
+// confirmText spells out what a change does to the user's money or package.
 func confirmText(c *autoRenewChange) string {
 	s := &c.sub
 	if !c.on {
-		return "The plan keeps working until its period is over, then it ends."
+		return "The package keeps working until its period is over, then it ends."
 	}
-	price := "the plan's price"
+	price := "the package's price"
 	if s.Renewal != nil {
 		price = money(s.Renewal.Price, s.Renewal.Currency)
 	}
 	text := "Your credit balance is charged " + price + " (the price can change) in " + until(s.EndsAt)
 	if s.EndsWhenUsedUp() {
-		text += ", or sooner if the included usage is used up, so it can be charged more than once a month"
+		used := "the included usage is"
+		if s.Resets() > 0 {
+			used = "the included usage and its resets are"
+		}
+		text += ", or as soon as " + used + " used up, so it can be charged again within a day"
 	}
 	text += "."
 	if s.Renewal != nil && s.Renewal.Shortfall > 0 {
 		text += " Your balance is " + money(s.Renewal.Shortfall, s.Renewal.Currency) +
-			" short now: top up before then, or the plan ends."
+			" short now: top up before then, or the package ends."
 	}
 	return text
 }

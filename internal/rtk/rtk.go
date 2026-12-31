@@ -1,6 +1,6 @@
 // Package rtk reads the state of rtk (Rust Token Killer), a CLI proxy that
 // compresses shell output before it reaches the model, so fewer tokens
-// count against the user's plan: whether it is installed, its lifetime
+// count against the user's package: whether it is installed, its lifetime
 // token savings, and which agents are wired to use it.
 //
 // Probes are read-only and run rtk with a short timeout; they never fail

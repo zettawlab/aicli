@@ -101,7 +101,7 @@ func (a *App) viewAgents() string {
 		}
 		switch {
 		case payer == auth.PayerNone:
-			model += WarnStyle.Render(" · not in plan, extra usage is off")
+			model += WarnStyle.Render(" · not in package, extra usage is off")
 		case payer == auth.PayerCredit && a.credit != nil:
 			model += DimStyle.Render(" · uses credit, " + money(a.credit.Balance, a.credit.Currency) + " left")
 		default:

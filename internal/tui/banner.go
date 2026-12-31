@@ -15,7 +15,7 @@ const Tagline = "connect your ai coding agents"
 
 // TabLabels are the options listed beneath the banner, in tab-index order.
 // Order must match the tab* constants in app.go.
-var TabLabels = []string{"login", "usage", "plans", "models", "api key", "agents", "cache", "logout", "quit"}
+var TabLabels = []string{"login", "usage", "packages", "models", "api key", "agents", "cache", "logout", "quit"}
 
 // optionRow renders the options side by side, wrapped to w columns. sel is the
 // highlighted option, active the one whose content is displayed; visible

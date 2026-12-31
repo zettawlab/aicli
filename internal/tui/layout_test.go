@@ -14,7 +14,7 @@ import (
 // fullApp is a signed-in app with enough data to overflow a short terminal.
 func fullApp(t *testing.T) *App {
 	t.Helper()
-	a := plansApp(t)
+	a := packagesApp(t)
 	a.user = &auth.UserInfo{Name: "A Person With Quite A Long Name"}
 	a.usage = parseUsage(t, usageJSON("null"))
 	a.credit = &auth.Credit{Balance: 5, Currency: "USD"}
@@ -26,7 +26,7 @@ func fullApp(t *testing.T) *App {
 		a.models = append(a.models, m)
 	}
 	for i := range 8 {
-		a.plans.catalog = append(a.plans.catalog, auth.Plan{ID: fmt.Sprint(i), Name: "Extra", Price: 10, PeriodDays: 20,
+		a.packages.catalog = append(a.packages.catalog, auth.Package{ID: fmt.Sprint(i), Name: "Extra", Price: 10, PeriodDays: 20,
 			Description: strings.Repeat("words ", 25), Features: []string{strings.Repeat("feature ", 15), "two", "three"}})
 	}
 	return a
@@ -66,10 +66,10 @@ func TestListsKeepCursorInView(t *testing.T) {
 	a := fullApp(t)
 	for _, size := range [][2]int{{80, 24}, {100, 24}, {100, 16}} {
 		a.width, a.height = size[0], size[1]
-		for tab, n := range map[int]int{tabModels: len(a.models), tabPlans: len(a.plans.rows())} {
+		for tab, n := range map[int]int{tabModels: len(a.models), tabPackages: len(a.packages.rows())} {
 			a.tab, a.sel = tab, tab
 			for i := range n {
-				a.modelSel, a.plans.sel = i, i%len(a.plans.rows())
+				a.modelSel, a.packages.sel = i, i%len(a.packages.rows())
 				if out := a.View(); !strings.Contains(out, "▸") {
 					t.Fatalf("%v %s: row %d is out of view:\n%s", size, TabLabels[tab], i, out)
 				}
@@ -100,9 +100,9 @@ func TestPagingReachesTheEnd(t *testing.T) {
 func TestAutoRenewQuestionIsNotCut(t *testing.T) {
 	a := fullApp(t)
 	for _, size := range [][2]int{{80, 24}, {88, 24}, {100, 24}} {
-		a.width, a.height, a.plans.confirm = size[0], size[1], nil
+		a.width, a.height, a.packages.confirm = size[0], size[1], nil
 		press(a, "enter")
-		wantIn(t, strings.ReplaceAll(a.viewPane(), "\n", " "), "Claude Lite?", "charged $12", "short now", "the plan ends.")
+		wantIn(t, strings.ReplaceAll(a.viewPane(), "\n", " "), "Claude Lite?", "charged $12", "short now", "the package ends.")
 	}
 }
 

@@ -8,13 +8,13 @@
 [![license](https://img.shields.io/github/license/zettawlab/aicli)](LICENSE)
 [![go](https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
 
-<a href="https://cli.zettaw.ai"><img src=".github/assets/preview.webp" alt="The zettaw terminal app, cycling through its usage, plans, models, agents and cache tabs" width="720"></a>
+<a href="https://cli.zettaw.ai"><img src=".github/assets/preview.webp" alt="The zettaw terminal app, cycling through its usage, packages, models, agents and cache tabs" width="720"></a>
 
 <sub>Example data. Click through the tabs yourself at <a href="https://cli.zettaw.ai">cli.zettaw.ai</a>.</sub>
 
 </div>
 
-`zettaw` is the command line for [zettaw.ai](https://zettaw.ai). Sign in once, see what your plans and credit have left, compare model prices, and launch Claude Code, Codex, Pi or Goose through your zettaw account, with no provider keys to manage.
+`zettaw` is the command line for [zettaw.ai](https://zettaw.ai). Sign in once, see what your packages and credit have left, compare model prices, and launch Claude Code, Codex, Pi or Goose through your zettaw account, with no provider keys to manage.
 
 ## Supported agents
 
@@ -39,15 +39,15 @@ zettaw
 2. **Pick a model** in the `models` tab.
 3. **Launch an agent** from the `agents` tab.
 
-You need a plan or credit to send requests. Buy a plan from the `plans` tab, which opens the checkout in your browser.
+You need a package or credit to send requests. Buy a package from the `packages` tab, which opens the checkout in your browser.
 
 ## The tabs
 
 | Tab | What it does |
 | --- | --- |
 | **login** | Signs you in through your browser. The session lasts between runs. |
-| **usage** | Shows your credit, how much of each plan is used and when it ends or renews, and your daily tokens for the last 30 days. `e` turns [extra usage](#what-pays-for-a-request) on or off. |
-| **plans** | Lists the plans you hold and the others on sale, with price, length and models. `enter` turns auto-renew on or off for a plan you hold, and opens the checkout for any other. |
+| **usage** | Shows your credit, how much of each package is left, how many resets it still has, when it ends or renews, and your daily tokens for the last 30 days. `e` turns [extra usage](#what-pays-for-a-request) on or off. |
+| **packages** | Lists the packages you hold and the others on sale, with price, length, resets and models. `enter` turns auto-renew on or off for a package you hold, and opens the checkout for any other. |
 | **models** | Lists every model with its prices and what would pay for it. `enter` makes it the model your agents use. |
 | **api key** | Shows this device's key, its status, last use and expiry. The key stays masked until you press `s`; `c` copies it. |
 | **agents** | Shows which agents are installed. `enter` launches one in this terminal. |
@@ -69,15 +69,17 @@ Anything that changes your billing or an agent's configuration asks `y/n` first.
 
 ## What pays for a request
 
-| You have | Model in your plans | Any other model |
+| You have | Model in your packages | Any other model |
 | --- | --- | --- |
-| A plan | The plan. Once its usage is used up, requests are refused. | Refused |
-| A plan, with extra usage on | The plan, then your credit | Your credit |
+| A package | The package. While its usage is used up, requests are refused. | Refused |
+| A package, with extra usage on | The package, then your credit | Your credit |
 | Only credit | — | Your credit |
 
-Free models cost nothing, but are only open to accounts that hold a plan or have paid for one before.
+Free models cost nothing, but are only open to accounts that hold a package or have paid for one before.
 
-With auto-renew on, a plan is bought again from your credit when its period is over. A plan of 30 days or less is also over once its usage is used up, so it can renew more than once a month.
+Some packages come with resets: once the usage is used up, you get all of it again. Resets are a few hours apart at least, so you may have to wait for the next one. Packages longer than 30 days start over with full usage and all their resets every 30 days.
+
+With auto-renew on, a package is bought again from your credit when its period is over. A package of 30 days or less is also over once its usage and resets are used up, so it can be charged again within a day.
 
 ## Installing
 
@@ -123,7 +125,7 @@ Environment variables override the built-in endpoints:
 | --- | --- |
 | `ZETTAW_API_URL` | Console API base URL |
 | `ZETTAW_PROXY_URL` | Agent proxy base URL |
-| `ZETTAW_CONSOLE_URL` | Web console, for plan checkout |
+| `ZETTAW_CONSOLE_URL` | Web console, for package checkout |
 | `ZETTAW_ISSUER` | OIDC issuer URL |
 | `ZETTAW_CLIENT_ID` | OAuth client id |
 | `ZETTAW_AUDIENCE` | API resource indicator |

@@ -34,7 +34,7 @@ type App struct {
 	usage        *auth.Usage
 	credit       *auth.Credit
 	models       []auth.Model
-	plans        plansState
+	packages     packagesState
 	history      *auth.UsageHistory // daily usage for the chart; nil until loaded
 	modelSel     int                // highlighted model row in the models table
 	chosen       string             // selected model name (persisted preference)
@@ -90,7 +90,7 @@ const (
 const (
 	tabLogin = iota
 	tabUsage
-	tabPlans
+	tabPackages
 	tabModels
 	tabKeys
 	tabAgents
@@ -124,16 +124,16 @@ type (
 		err error
 	}
 	usageLoadedMsg struct {
-		user      *auth.UserInfo
-		usage     *auth.Usage
-		credit    *auth.Credit
-		models    []auth.Model
-		plans     []auth.Plan
-		subs      []auth.Subscription
-		history   *auth.UsageHistory
-		usageErr  error
-		modelsErr error
-		plansErr  error
+		user        *auth.UserInfo
+		usage       *auth.Usage
+		credit      *auth.Credit
+		models      []auth.Model
+		packages    []auth.Package
+		subs        []auth.Subscription
+		history     *auth.UsageHistory
+		usageErr    error
+		modelsErr   error
+		packagesErr error
 	}
 	// usageTickMsg drives the periodic dashboard refresh; gen ties it to
 	// the loop that scheduled it so a re-login never runs two loops.
@@ -251,9 +251,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, cmd
 			}
 		}
-		// plans tab in focus: cursor, auto-renew, buy
-		if a.focus && a.state == viewLoggedIn && a.tab == tabPlans {
-			if handled, cmd := a.plansKey(m.String()); handled {
+		// packages tab in focus: cursor, auto-renew, buy
+		if a.focus && a.state == viewLoggedIn && a.tab == tabPackages {
+			if handled, cmd := a.packagesKey(m.String()); handled {
 				return a, cmd
 			}
 		}
@@ -435,7 +435,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.credit != nil {
 			a.credit = m.credit
 		}
-		a.plans.loaded(m.plans, m.subs, m.plansErr)
+		a.packages.loaded(m.packages, m.subs, m.packagesErr)
 		if m.history != nil {
 			a.history = m.history
 		}
@@ -458,7 +458,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil // stale loop or logged out: let it die
 		}
 		next := a.usageTick()
-		if (a.tab == tabUsage || a.tab == tabPlans) && !a.refreshing {
+		if (a.tab == tabUsage || a.tab == tabPackages) && !a.refreshing {
 			a.refreshing = true
 			return a, tea.Batch(a.fetchUsageCmd(), next)
 		}
@@ -521,7 +521,7 @@ func (a *App) resetSession() {
 	a.credit = nil
 	a.history = nil
 	a.models = nil
-	a.plans = plansState{}
+	a.packages = packagesState{}
 	a.askExtra, a.savingExtra = nil, false
 	a.keys = nil
 	a.state = viewLoggedOut
@@ -659,7 +659,7 @@ func (a *App) logoutCmd() tea.Cmd {
 // logoutTimeout bounds the server-side key revocation at logout.
 const logoutTimeout = 5 * time.Second
 
-// fetchUsageCmd loads profile, usage, credit balance, model pricing, plans and
+// fetchUsageCmd loads profile, usage, credit balance, model pricing, packages and
 // subscriptions in one background call; partial failures degrade to whatever is
 // present.
 func (a *App) fetchUsageCmd() tea.Cmd {
@@ -673,7 +673,7 @@ func (a *App) fetchUsageCmd() tea.Cmd {
 		wg.Go(func() { m.usage, m.usageErr = a.auth.FetchUsage(ctx) })
 		wg.Go(func() { m.credit, creditErr = a.auth.FetchCredit(ctx) })
 		wg.Go(func() { m.models, m.modelsErr = a.auth.FetchModels(ctx) })
-		wg.Go(func() { m.plans, m.plansErr = a.auth.FetchPlans(ctx) })
+		wg.Go(func() { m.packages, m.packagesErr = a.auth.FetchPackages(ctx) })
 		wg.Go(func() { m.subs, subsErr = a.auth.FetchSubscriptions(ctx) })
 		// the chart is extra: its failure keeps the last series, no error
 		wg.Go(func() { m.history, _ = a.auth.FetchUsageHistory(ctx, localTZ()) })
@@ -681,14 +681,14 @@ func (a *App) fetchUsageCmd() tea.Cmd {
 		if m.usageErr == nil {
 			m.usageErr = creditErr
 		}
-		if m.plansErr == nil {
-			m.plansErr = subsErr
+		if m.packagesErr == nil {
+			m.packagesErr = subsErr
 		}
 		return m
 	}
 }
 
-// usageRefreshInterval is how often the usage and plans tabs refresh while open.
+// usageRefreshInterval is how often the usage and packages tabs refresh while open.
 const usageRefreshInterval = 60 * time.Second
 
 // startRefreshLoop begins a new periodic refresh loop, retiring any older
@@ -706,7 +706,7 @@ func (a *App) usageTick() tea.Cmd {
 	})
 }
 
-// dashboardTimeout bounds plan/usage/model fetches.
+// dashboardTimeout bounds package/usage/model fetches.
 const dashboardTimeout = 15 * time.Second
 
 // pollCmd polls the token endpoint in the background until approval. The
@@ -818,14 +818,14 @@ func (a *App) footerHint() string {
 	if a.state == viewLoggedIn && a.askExtra != nil {
 		return DimStyle.Render("y confirm · n cancel")
 	}
-	if a.state == viewLoggedIn && a.tab == tabUsage && a.focus && a.holdsPlan() && a.credit != nil {
+	if a.state == viewLoggedIn && a.tab == tabUsage && a.focus && a.holdsPackage() && a.credit != nil {
 		if a.credit.ExtraUsage {
 			return DimStyle.Render("e turn extra usage off · r refresh · ← menu")
 		}
 		return DimStyle.Render("e turn extra usage on · r refresh · ← menu")
 	}
-	if a.state == viewLoggedIn && a.tab == tabPlans && a.focus {
-		return DimStyle.Render(a.plansHint())
+	if a.state == viewLoggedIn && a.tab == tabPackages && a.focus {
+		return DimStyle.Render(a.packagesHint())
 	}
 	if a.state == viewLoggedIn && a.tab == tabModels && a.focus {
 		return DimStyle.Render("↑ ↓ select · enter choose · r refresh · ← menu")
@@ -923,8 +923,8 @@ func (a *App) viewTab() string {
 		return a.viewAccount()
 	case tabUsage:
 		return a.viewUsage()
-	case tabPlans:
-		return a.viewPlans()
+	case tabPackages:
+		return a.viewPackages()
 	case tabModels:
 		return a.viewModels()
 	case tabKeys:
@@ -1025,14 +1025,14 @@ func (a *App) userFullName() string {
 	return a.userName()
 }
 
-// planName returns the held plan's name for the header, "Claude Lite +1" when
-// there are more, or "" when the user has no plan (pay-as-you-go credit).
-func (a *App) planName() string {
-	if a.usage == nil || len(a.usage.Plans) == 0 {
+// packageName returns the held package's name for the header, "Claude Lite +1" when
+// there are more, or "" when the user has no package (pay-as-you-go credit).
+func (a *App) packageName() string {
+	if a.usage == nil || len(a.usage.Packages) == 0 {
 		return ""
 	}
-	name := a.usage.Plans[0].Plan.Name
-	if more := len(a.usage.Plans) - 1; more > 0 {
+	name := a.usage.Packages[0].Package.Name
+	if more := len(a.usage.Packages) - 1; more > 0 {
 		name += fmt.Sprintf(" +%d", more)
 	}
 	return name
@@ -1053,12 +1053,12 @@ func (a *App) viewUsage() string {
 		return b.String()
 	}
 
-	var plans []auth.PlanUsage
+	var packages []auth.PackageUsage
 	if a.usage != nil {
-		plans = a.usage.Plans
+		packages = a.usage.Packages
 	}
-	if a.usage != nil && len(plans) == 0 {
-		kv(&b, "plan", DimStyle.Render("none — paying with credit"))
+	if a.usage != nil && len(packages) == 0 {
+		kv(&b, "package", DimStyle.Render("none — paying with credit"))
 	}
 
 	// credit: balance, self-set monthly limit, extra usage opt-in
@@ -1067,52 +1067,59 @@ func (a *App) viewUsage() string {
 		if c.MonthlyLimit != nil {
 			limit := money(*c.MonthlyLimit, c.Currency) + DimStyle.Render(" / month")
 			if a.usage != nil && a.usage.Credit != nil && a.usage.Credit.MonthlySpent != nil {
-				limit += DimStyle.Render(" · " + money(*a.usage.Credit.MonthlySpent, c.Currency) + " spent")
+				limit += DimStyle.Render(" · " + money(max(*c.MonthlyLimit-*a.usage.Credit.MonthlySpent, 0), c.Currency) + " left")
 			}
 			kv(&b, "self-limit", limit)
 		}
-		if len(plans) > 0 {
-			extra := DimStyle.Render("off — only your plans pay")
+		if len(packages) > 0 {
+			extra := DimStyle.Render("off — only your packages pay")
 			if c.ExtraUsage {
-				extra = "on" + DimStyle.Render(" — credit pays for what your plans cannot")
+				extra = "on" + DimStyle.Render(" — credit pays for what your packages cannot")
 			}
 			kv(&b, "extra usage", extra)
 		}
 	}
 
-	// plans: included usage of each, in the order they pay for requests
-	if len(plans) > 0 {
+	// packages: included usage of each, in the order they pay for requests
+	if len(packages) > 0 {
 		inFlight, nameW := 0, kvLabelW
-		for _, p := range plans {
+		for _, p := range packages {
 			inFlight += p.Concurrency.Current
-			nameW = max(nameW, runewidth.StringWidth(p.Plan.Name))
+			nameW = max(nameW, runewidth.StringWidth(p.Package.Name))
 		}
 		nameW = min(nameW, 20)
-		// limits are per plan, so a total only makes sense with one plan
+		// limits are per package, so a total only makes sense with one package
 		parallel := fmt.Sprintf("%d", inFlight)
-		if limit := plans[0].Concurrency.Limit; len(plans) == 1 && limit != nil {
+		if limit := packages[0].Concurrency.Limit; len(packages) == 1 && limit != nil {
 			parallel += fmt.Sprintf(" / %d", *limit)
 		}
 		kv(&b, "parallel", parallel+DimStyle.Render(" requests in flight"))
 
-		b.WriteString("\n  " + TitleStyle.Render("plans") + "\n")
-		for _, p := range plans {
-			ends := "ends in " + until(p.EndsAt)
-			if p.ResetsAt != nil {
-				ends = "resets in " + until(*p.ResetsAt)
-			} else if s := a.plans.sub(p.SubscriptionID); s != nil && s.Renews() {
-				ends = "renews in " + until(p.EndsAt)
-			}
+		b.WriteString("\n  " + TitleStyle.Render("packages") + "\n")
+		ends, endsW := make([]string, len(packages)), 0
+		for i := range packages {
+			s := a.packages.sub(packages[i].SubscriptionID)
+			ends[i] = usageEnds(&packages[i], s != nil && s.Renews())
+			endsW = max(endsW, runewidth.StringWidth(ends[i]))
+		}
+		// the bars give way so that no row wraps
+		const others = 2 + 1 + 1 + leftLabelW + 2
+		slots := max(min(a.contentWidth()-others-nameW-endsW, 20), 3)
+		for i := range packages {
+			p := &packages[i]
 			fmt.Fprintf(&b, "  %s %s %s%s\n",
-				CodeStyle.Render(pad(runewidth.Truncate(p.Plan.Name, nameW, "…"), nameW)),
-				usageBar(p.UsedPct, 20), pctStyle(p.UsedPct), DimStyle.Render("  "+ends))
+				CodeStyle.Render(pad(runewidth.Truncate(p.Package.Name, nameW, "…"), nameW)),
+				leftBar(p.UsedPct, slots), leftLabel(p.UsedPct), DimStyle.Render("  "+ends[i]))
+			if resets := resetsLeft(p); resets != "" {
+				fmt.Fprintf(&b, "  %s %s\n", pad("", nameW), DimStyle.Render(resets))
+			}
 		}
 	} else if a.usage != nil {
 		if c := a.usage.Credit; c != nil && c.Concurrency.Limit != nil {
 			kv(&b, "parallel", fmt.Sprintf("%d / %d", c.Concurrency.Current, *c.Concurrency.Limit)+
 				DimStyle.Render(" requests in flight"))
 		}
-		b.WriteString("\n" + DimStyle.Render("no plan — spend draws down the credit balance · see plans") + "\n")
+		b.WriteString("\n" + DimStyle.Render("no package — spend draws down the credit balance · see packages") + "\n")
 	}
 
 	// footer: freshness, refresh state, last error (data above is kept)
@@ -1141,6 +1148,49 @@ func (a *App) viewUsage() string {
 		out = out[:chartAt] + chart + "\n" + out[chartAt:]
 	}
 	return out
+}
+
+// usageEnds says what happens next to a package's usage, and when.
+func usageEnds(p *auth.PackageUsage, renews bool) string {
+	switch {
+	case p.Waiting(), p.ResetsAt != nil && p.Allowances.Total <= 1:
+		return "resets in " + until(*p.ResetsAt)
+	case p.ResetsAt != nil: // the next 30 days bring every reset back too
+		return "starts over in " + until(*p.ResetsAt)
+	case renews:
+		return "renews in " + until(p.EndsAt)
+	}
+	return "ends in " + until(p.EndsAt)
+}
+
+// resetsLeft counts the resets a package has left and says when the next one
+// can come; "" for a package that never had any. Nothing happens by itself at
+// that time, so the next one is "ready": it comes once the usage is used up.
+func resetsLeft(p *auth.PackageUsage) string {
+	if p.Allowances.Total <= 1 {
+		return ""
+	}
+	left := p.ResetsLeft()
+	if left == 0 {
+		return "no resets left"
+	}
+	text := resetCount(left) + " left"
+	switch next := *p.Allowances.NextAt; {
+	case p.Waiting():
+	case time.Until(next) <= 0:
+		text += " · next one ready"
+	default:
+		text += " · next one ready in " + until(next)
+	}
+	return text
+}
+
+// resetCount is "1 reset", "4 resets".
+func resetCount(n int) string {
+	if n == 1 {
+		return "1 reset"
+	}
+	return fmt.Sprintf("%d resets", n)
 }
 
 func (a *App) viewModels() string {
@@ -1246,11 +1296,11 @@ func (a *App) payer(m auth.Model) auth.Payer {
 // payerUnknown is payer's answer until usage has loaded.
 const payerUnknown auth.Payer = -1
 
-// needsPlan reports whether m is a free model and the caller holds no plan.
-// The proxy serves free models only to users who hold a plan or paid for one
+// needsPackage reports whether m is a free model and the caller holds no package.
+// The proxy serves free models only to users who hold a package or paid for one
 // before, whatever their credit balance.
-func (a *App) needsPlan(m auth.Model) bool {
-	return m.IsFree() && a.usage != nil && !a.holdsPlan()
+func (a *App) needsPackage(m auth.Model) bool {
+	return m.IsFree() && a.usage != nil && !a.holdsPackage()
 }
 
 // pad left-aligns s into a n-wide plain chunk (visible width only; escape
@@ -1325,8 +1375,8 @@ func (a *App) chosenGone() bool {
 }
 
 // modelName returns the effective model: saved choice, else the priciest
-// model a plan includes, else the priciest that credit pays for, so that
-// credit is not spent by default while a plan could pay; else empty. It is empty when
+// model a package includes, else the priciest that credit pays for, so that
+// credit is not spent by default while a package could pay; else empty. It is empty when
 // the saved model is gone from the catalog.
 func (a *App) modelName() string {
 	if a.chosenGone() {
@@ -1336,7 +1386,7 @@ func (a *App) modelName() string {
 		return a.chosen
 	}
 	sorted := sortedModels(a.models)
-	for _, want := range []auth.Payer{payerUnknown, auth.PayerPlan, auth.PayerCredit, auth.PayerFree} {
+	for _, want := range []auth.Payer{payerUnknown, auth.PayerPackage, auth.PayerCredit, auth.PayerFree} {
 		for _, m := range sorted {
 			if a.payer(m) == want {
 				return m.ID

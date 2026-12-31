@@ -1,4 +1,4 @@
-// api.go fetches account data from the Console API: plan usage, credit
+// api.go fetches account data from the Console API: package usage, credit
 // balance, and models.
 package auth
 
@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-// PlanReference identifies the subscription plan in usage snapshots.
-type PlanReference struct {
+// PackageReference identifies the subscription package in usage snapshots.
+type PackageReference struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
@@ -26,18 +26,46 @@ type Concurrency struct {
 	Limit   *int `json:"limit"`
 }
 
-// PlanUsage is one plan the caller holds and how much of its included usage
-// is used. UsedPct is 0-100. ResetsAt is set only when the usage starts again
-// before the plan ends (plans over 30 days); a shorter plan ends at EndsAt, or
-// sooner once its usage is used up.
-type PlanUsage struct {
-	SubscriptionID string        `json:"subscription_id"`
-	Plan           PlanReference `json:"plan"`
-	UsedPct        float64       `json:"used_pct"`
-	ResetsAt       *time.Time    `json:"resets_at"`
-	EndsAt         time.Time     `json:"ends_at"`
-	Concurrency    Concurrency   `json:"concurrency"`
-	AllowedModels  []string      `json:"allowed_models"`
+// Allowances says which allowance a package is on. A package has Total of them,
+// used one after another; Number is the current one, from 1. The next starts
+// once the current one is used up, but not before NextAt, which is nil on the
+// last. Packages over 30 days get all of them again every 30 days.
+type Allowances struct {
+	Number int        `json:"number"`
+	Total  int        `json:"total"`
+	NextAt *time.Time `json:"next_at"`
+}
+
+// PackageUsage is one package the caller holds and how much of its current
+// allowance is used. UsedPct is 0-100. ResetsAt is when a full allowance is
+// certain to start: the next one while the package waits for it, else the next
+// 30 days of a longer package. It is nil when there is neither, and the package
+// then ends at EndsAt, or sooner once its last allowance is used up.
+type PackageUsage struct {
+	SubscriptionID string           `json:"subscription_id"`
+	Package        PackageReference `json:"package"`
+	UsedPct        float64          `json:"used_pct"`
+	ResetsAt       *time.Time       `json:"resets_at"`
+	Allowances     Allowances       `json:"allowances"`
+	EndsAt         time.Time        `json:"ends_at"`
+	Concurrency    Concurrency      `json:"concurrency"`
+	AllowedModels  []string         `json:"allowed_models"`
+}
+
+// ResetsLeft is how many more times the usage starts again: the allowances
+// after the current one.
+func (p *PackageUsage) ResetsLeft() int {
+	if p.Allowances.NextAt == nil {
+		return 0
+	}
+	return max(p.Allowances.Total-p.Allowances.Number, 0)
+}
+
+// Waiting reports whether the current allowance is used up and the next one is
+// scheduled. The server then sends its start as both ResetsAt and NextAt.
+func (p *PackageUsage) Waiting() bool {
+	next := p.Allowances.NextAt
+	return next != nil && p.ResetsAt != nil && p.ResetsAt.Equal(*next)
 }
 
 // CreditUsage is the credit wallet as a source of usage. The monthly fields
@@ -51,41 +79,41 @@ type CreditUsage struct {
 	Concurrency  Concurrency `json:"concurrency"`
 }
 
-// Usage is the GET /v1/usage snapshot: the plans the caller holds, in the
-// order they pay for requests (empty without a plan), and the credit wallet
-// when it can pay (no plan, or extra usage turned on), else nil.
+// Usage is the GET /v1/usage snapshot: the packages the caller holds, in the
+// order they pay for requests (empty without a package), and the credit wallet
+// when it can pay (no package, or extra usage turned on), else nil.
 type Usage struct {
-	Plans  []PlanUsage  `json:"plans"`
-	Credit *CreditUsage `json:"credit"`
-	AsOf   time.Time    `json:"as_of,omitzero"`
+	Packages []PackageUsage `json:"packages"`
+	Credit   *CreditUsage   `json:"credit"`
+	AsOf     time.Time      `json:"as_of,omitzero"`
 }
 
 // Payer is what pays for the caller's requests to a model.
 type Payer int
 
 const (
-	PayerNone   Payer = iota // nothing: the proxy refuses the request
-	PayerPlan                // a held plan includes the model
-	PayerCredit              // the credit balance, as far as it goes
-	PayerFree                // the model costs nothing
+	PayerNone    Payer = iota // nothing: the proxy refuses the request
+	PayerPackage              // a held package includes the model
+	PayerCredit               // the credit balance, as far as it goes
+	PayerFree                 // the model costs nothing
 )
 
-// PayerFor reports what pays for model m. Credit pays without a plan, and for
-// a plan holder who turned on extra usage; the server then sends u.Credit.
-// Free models are only for users who hold a plan or paid for one before, which
-// is not known here for a user without a plan.
+// PayerFor reports what pays for model m. Credit pays without a package, and for
+// a package holder who turned on extra usage; the server then sends u.Credit.
+// Free models are only for users who hold a package or paid for one before, which
+// is not known here for a user without a package.
 func (u *Usage) PayerFor(m Model) Payer {
 	if m.IsFree() {
 		return PayerFree
 	}
-	for _, p := range u.Plans {
+	for _, p := range u.Packages {
 		for _, id := range p.AllowedModels {
 			if strings.EqualFold(id, m.ID) {
-				return PayerPlan
+				return PayerPackage
 			}
 		}
 	}
-	if len(u.Plans) == 0 || u.Credit != nil {
+	if len(u.Packages) == 0 || u.Credit != nil {
 		return PayerCredit
 	}
 	return PayerNone
@@ -93,7 +121,7 @@ func (u *Usage) PayerFor(m Model) Payer {
 
 // Credit is the credit state from GET /v1/credit: one-time grants minus
 // credit-tagged spend, the optional self-set monthly spend limit, and the
-// extra usage opt-in (no plan can pay → spend from balance instead of being
+// extra usage opt-in (no package can pay → spend from balance instead of being
 // refused).
 type Credit struct {
 	Balance      float64  `json:"balance"`

@@ -31,7 +31,7 @@ func TestSetAutoRenew(t *testing.T) {
 		if r.Method != http.MethodPatch || r.URL.Path != "/v1/subscriptions/s1" || string(body) != `{"auto_renew":false}` {
 			t.Errorf("request = %s %s %s", r.Method, r.URL.Path, body)
 		}
-		_, _ = io.WriteString(w, `{"id":"s1","plan_name":"Apex","auto_renew":false,"period_days":90,
+		_, _ = io.WriteString(w, `{"id":"s1","package_name":"Apex","auto_renew":false,"period_days":90,
 			"renewal":{"price":57,"currency":"USD","shortfall":37,"outlook":"auto_renew_off"}}`)
 	})
 	sub, err := c.SetAutoRenew(context.Background(), "s1", false)
@@ -43,14 +43,34 @@ func TestSetAutoRenew(t *testing.T) {
 	}
 }
 
-func TestSetAutoRenewUnsoldPlan(t *testing.T) {
+func TestSetAutoRenewUnsoldPackage(t *testing.T) {
 	c := apiClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, `{"error":{"code":"PLAN_UNAVAILABLE","message":"plan is no longer sold"}}`)
+		_, _ = io.WriteString(w, `{"error":{"code":"PACKAGE_UNAVAILABLE","message":"package is no longer sold"}}`)
 	})
 	_, err := c.SetAutoRenew(context.Background(), "s1", true)
-	if err == nil || !strings.HasSuffix(err.Error(), "plan is no longer sold") {
+	if err == nil || !strings.HasSuffix(err.Error(), "package is no longer sold") {
 		t.Errorf("err = %v, want the API's message", err)
+	}
+}
+
+func TestFetchPackages(t *testing.T) {
+	c := apiClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/packages" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"claude-lite","period_days":20,"allowance_count":5,"refill_hours":5},
+			{"id":"codex-lite","period_days":20,"allowance_count":1,"refill_hours":null}]}`)
+	})
+	pkgs, err := c.FetchPackages(context.Background())
+	if err != nil || len(pkgs) != 2 {
+		t.Fatalf("packages = %+v, err = %v", pkgs, err)
+	}
+	if p := pkgs[0]; p.Resets() != 4 || p.RefillHours == nil || *p.RefillHours != 5 {
+		t.Errorf("split = %+v, want 4 resets, 5 hours apart", p.AllowanceSplit)
+	}
+	if p := pkgs[1]; p.Resets() != 0 || p.RefillHours != nil {
+		t.Errorf("split = %+v, want no resets", p.AllowanceSplit)
 	}
 }
 
