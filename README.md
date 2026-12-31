@@ -83,7 +83,7 @@ With auto-renew on, a package is bought again from your credit when its period i
 
 ## Installing
 
-The installer supports macOS and Linux on amd64 and arm64. It downloads the latest release, verifies its sha256 checksum, and installs to `/usr/local/bin`, asking for your password if it needs to. Run it again to update.
+The installer supports macOS and Linux on amd64 and arm64. It downloads the latest release, verifies its sha256 checksum, and installs to `/usr/local/bin`, asking for your password if it needs to.
 
 | Variable | Effect |
 | --- | --- |
@@ -99,6 +99,18 @@ With [Go](https://go.dev) 1.26 or newer:
 ```sh
 go install github.com/zettawlab/aicli/cmd/zettaw@latest
 ```
+
+### Updating
+
+```sh
+zettaw upgrade
+```
+
+This installs the latest release over the binary you are running, after checking its checksum. The app tells you when a new version is out: it asks GitHub once at each start. Set `ZETTAW_NO_UPDATE_CHECK=1` to turn that off.
+
+`zettaw upgrade` is new after v1.1.16. To update an older version, run the installer again.
+
+### Uninstalling
 
 To uninstall, choose `logout` in the app to delete this device's key, then remove the binary.
 

@@ -53,8 +53,9 @@ type App struct {
 	height       int
 	proxy        *auth.ProxyStatus
 	cache        cacheState
-	askExtra     *bool // extra usage change awaiting "y": on or off
-	savingExtra  bool  // an extra usage change is in flight
+	askExtra     *bool  // extra usage change awaiting "y": on or off
+	savingExtra  bool   // an extra usage change is in flight
+	newVersion   string // a newer release than this build, "" when none is known
 
 	// loginStarted tracks that the user explicitly chose to log in, so the
 	// browser only opens on intent, never automatically.
@@ -178,7 +179,7 @@ const loginTimeout = 10 * time.Minute
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
 	// rtk is probed up front so the agents tab can show its state
-	cmds := []tea.Cmd{a.checkProxyCmd(), a.cacheStatusCmd()}
+	cmds := []tea.Cmd{a.checkProxyCmd(), a.cacheStatusCmd(), checkUpdateCmd()}
 	if a.state == viewLoggedIn {
 		// resumed session: load profile and dashboard data in the background
 		cmds = append(cmds, a.fetchUsageCmd(), a.startRefreshLoop())
@@ -216,6 +217,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = m.Width, m.Height
+		return a, nil
+
+	case newVersionMsg:
+		a.newVersion = string(m)
 		return a, nil
 
 	case tea.KeyMsg:

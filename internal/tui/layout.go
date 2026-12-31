@@ -105,7 +105,7 @@ func (a *App) View() string {
 func (a *App) viewHeading() string {
 	lines := []string{
 		BannerStyle.Render(Banner),
-		"",
+		a.updateLine(), // blank without an update
 		DimStyle.Render(Tagline+" — ") + CodeStyle.Render("zettaw.ai") + DimStyle.Render(" · "+version.Short()),
 		a.headerMetaLine(),
 	}
@@ -146,6 +146,9 @@ func (a *App) scrollPane(dir int) {
 // what is also shown elsewhere first.
 func (a *App) viewSidebar(h int) string {
 	title := []string{BannerStyle.Render("zettaw aicli"), DimStyle.Render(version.Short())}
+	if a.newVersion != "" && !a.showHeading() {
+		title[1] = WarnStyle.Render(a.newVersion + " is out")
+	}
 	var menu []string
 	for i, label := range TabLabels {
 		if !a.optVisible(i) {
