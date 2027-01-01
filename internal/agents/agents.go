@@ -77,6 +77,8 @@ type Launch struct {
 	// MaxOutputTokens is the model's largest response in tokens from the
 	// catalog; 0 when unknown.
 	MaxOutputTokens int
+	// Extra is the user's own arguments for the agent, passed on unchanged.
+	Extra []string
 }
 
 // All is the supported agents, in display order.
@@ -341,7 +343,8 @@ func (a *Agent) Installed() bool { return a.Path() != "" }
 
 // Command builds the process that runs the agent attached to the current
 // terminal, with inherited credentials stripped and proxy settings added:
-// the agent's Args come first, then the settings and extension file flags.
+// the agent's Args come first, then the settings and extension file flags, then
+// the user's own arguments, which may start with a subcommand.
 // Those files are private temp files; cleanup removes them and must be called
 // once the process exits (the settings file holds the API key).
 func (a *Agent) Command(l Launch) (cmd *exec.Cmd, cleanup func(), err error) {
@@ -372,7 +375,7 @@ func (a *Agent) Command(l Launch) (cmd *exec.Cmd, cleanup func(), err error) {
 		cleanup = func() { prev(); _ = os.Remove(path) }
 		args = append(args, a.ExtensionFlag, path)
 	}
-	cmd = exec.Command(a.Binary, args...)
+	cmd = exec.Command(a.Binary, append(args, l.Extra...)...)
 	for _, kv := range os.Environ() {
 		if !a.stripped(kv) {
 			cmd.Env = append(cmd.Env, kv)

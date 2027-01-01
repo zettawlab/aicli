@@ -345,6 +345,7 @@
     .install-box pre { white-space: pre-wrap; word-break: break-all; }
     .copy { border-left: none; border-top: 1px solid var(--line); padding: 12px; min-height: 44px; }
     .opts td:first-child { white-space: normal; word-break: break-all; padding-right: 12px; }
+    .opts.short td:first-child { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
   }
   @media (prefers-reduced-motion: no-preference) {
     .copy, .install-tabs button, .top nav a, .agent { transition: color .15s, background-color .15s; }
@@ -526,7 +527,7 @@
       <ol class="steps">
         <li><h3>Install</h3><p>Run the command above. Check it with <code class="inline">zettaw --version</code>. Later, <code class="inline">zettaw upgrade</code> installs new versions.</p></li>
         <li><h3>Sign in</h3><p>Run <code class="inline">zettaw</code>, open the link it shows, and confirm the code in your browser.</p></li>
-        <li><h3>Launch an agent</h3><p>Move to the agents tab, pick one, and press <kbd>enter</kbd>.</p></li>
+        <li><h3>Launch an agent</h3><p>Move to the agents tab, pick one, and press <kbd>enter</kbd>. Or <a href="#command-line">skip the app</a> and run <code class="inline">zettaw claude</code>.</p></li>
       </ol>
       <div class="keys" aria-label="Keyboard shortcuts">
         <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
@@ -535,6 +536,24 @@
         <span><kbd>r</kbd> refresh</span>
         <span><kbd>q</kbd> twice or <kbd>ctrl+c</kbd> quit</span>
       </div>
+    </section>
+
+    <section id="command-line" aria-labelledby="cl">
+      <h2 id="cl">From the command line</h2>
+      <p class="sub">Once you have signed in, <code class="inline">zettaw &lt;agent&gt;</code> runs an agent without opening the app, in scripts too.</p>
+      <table class="opts short">
+        <thead><tr><th scope="col">Part</th><th scope="col">What it does</th></tr></thead>
+        <tbody>
+          <tr><td>&lt;agent&gt;</td><td><code>claude</code>, <code>codex</code>, <code>pi</code> or <code>goose</code>. Runs with the model you chose in the app.</td></tr>
+          <tr><td>--model, -m</td><td>Another model, for this run only. Comes right after the agent's name. Part of an id is enough if it matches one model.</td></tr>
+          <tr><td>the rest</td><td>Goes to the agent unchanged, and its exit code comes back.</td></tr>
+        </tbody>
+      </table>
+      <div class="example">zettaw claude
+zettaw claude --model opus-5-6
+zettaw claude -p "explain this repo"
+zettaw codex exec "fix the failing test"
+zettaw goose run -t "fix the failing test"</div>
     </section>
 
     <section aria-labelledby="op">

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -289,7 +288,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, nil
 			case "enter":
 				// the cursor indexes the price-sorted rows as rendered
-				if sorted := sortedModels(a.models); a.modelSel < len(sorted) {
+				if sorted := auth.SortModels(a.models); a.modelSel < len(sorted) {
 					return a, a.chooseModel(sorted[a.modelSel])
 				}
 				return a, nil
@@ -1219,7 +1218,7 @@ func (a *App) viewModels() string {
 
 	// rows sorted priciest first; columns: name | context | in | out | what
 	// pays | bar, the bar only where it fits
-	sorted := sortedModels(a.models)
+	sorted := auth.SortModels(a.models)
 	highest := sorted[0].TokenPrice()
 	w := a.contentWidth()
 
@@ -1277,17 +1276,6 @@ func (a *App) viewModels() string {
 		b.WriteString(DimStyle.Render("USD per 1M tokens · " + listRange(from, to, len(sorted))))
 	}
 	return b.String()
-}
-
-// sortedModels returns a copy of ms ordered priciest (input+output) first;
-// the models view and its cursor both index this order.
-func sortedModels(ms []auth.Model) []auth.Model {
-	sorted := make([]auth.Model, len(ms))
-	copy(sorted, ms)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		return sorted[i].TokenPrice() > sorted[j].TokenPrice()
-	})
-	return sorted
 }
 
 // payer is what pays for requests to m, payerUnknown until usage has loaded.
@@ -1379,10 +1367,8 @@ func (a *App) chosenGone() bool {
 		!slices.ContainsFunc(a.models, func(m auth.Model) bool { return m.ID == a.chosen })
 }
 
-// modelName returns the effective model: saved choice, else the priciest
-// model a package includes, else the priciest that credit pays for, so that
-// credit is not spent by default while a package could pay; else empty. It is empty when
-// the saved model is gone from the catalog.
+// modelName returns the effective model: the saved choice, else the default
+// one. It is empty when the saved model is gone from the catalog.
 func (a *App) modelName() string {
 	if a.chosenGone() {
 		return ""
@@ -1390,15 +1376,7 @@ func (a *App) modelName() string {
 	if a.chosen != "" {
 		return a.chosen
 	}
-	sorted := sortedModels(a.models)
-	for _, want := range []auth.Payer{payerUnknown, auth.PayerPackage, auth.PayerCredit, auth.PayerFree} {
-		for _, m := range sorted {
-			if a.payer(m) == want {
-				return m.ID
-			}
-		}
-	}
-	return ""
+	return auth.DefaultModel(a.models, a.usage)
 }
 
 // dollar is a price amount with cents; zero renders as "free".

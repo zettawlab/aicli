@@ -274,3 +274,17 @@ func TestGooseProbe(t *testing.T) {
 		})
 	}
 }
+
+func TestExtraArgsComeLast(t *testing.T) {
+	extra := []string{"exec", "--json", "fix it"}
+	for i := range All {
+		cmd, cleanup, err := All[i].Command(Launch{ProxyURL: "https://p", APIKey: "k", Model: "m", Extra: extra})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleanup()
+		if n := len(cmd.Args) - len(extra); n < 1 || !slices.Equal(cmd.Args[n:], extra) {
+			t.Errorf("%s: args = %q", All[i].ID, cmd.Args)
+		}
+	}
+}

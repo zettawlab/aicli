@@ -24,10 +24,21 @@ import (
 const usage = `zettaw — connect your ai coding agents to zettaw.ai
 
 Usage:
-  zettaw              open the interactive app
-  zettaw upgrade      install the latest version
-  zettaw --version    print the version
-  zettaw --help       show this help
+  zettaw                                       open the interactive app
+  zettaw <agent> [--model <id>] [arguments]    run an agent without opening the app
+  zettaw upgrade                               install the latest version
+  zettaw --version                             print the version
+  zettaw --help                                show this help
+
+Agents: claude, codex, pi, goose
+
+--model (-m) takes a model id, or any part of one that matches a single model,
+for this run only. Without it the agent runs with the model shown in the app.
+Arguments after it go to the agent unchanged:
+
+  zettaw claude --model opus-5-6
+  zettaw claude -p "explain this repo"
+  zettaw codex exec "fix the failing test"
 `
 
 func main() {
@@ -51,6 +62,9 @@ func main() {
 			}
 			return
 		default:
+			if ag := agents.ByID(os.Args[1]); ag != nil {
+				os.Exit(runAgent(ag, os.Args[2:]))
+			}
 			fmt.Fprintf(os.Stderr, "zettaw: unknown argument %q\n\n%s", os.Args[1], usage)
 			os.Exit(2)
 		}
@@ -79,11 +93,11 @@ func main() {
 	// Launching an agent quits the TUI first; run it here with the terminal
 	// already restored from the alt screen.
 	if id := app.LaunchAgent(); id != "" {
-		if err := launchAgent(authClient, id, app.LaunchSettings()); err != nil {
-			fmt.Fprintf(os.Stderr, "zettaw: %v\n", err)
-			os.Exit(1)
+		code, err := launchAgent(authClient, id, app.LaunchSettings())
+		if err != nil {
+			code = fail(err)
 		}
-		return
+		os.Exit(code)
 	}
 	if v := app.NewVersion(); v != "" {
 		fmt.Fprintf(os.Stderr, "zettaw %s is available (you have %s). Run `zettaw upgrade` to install it.\n", v, version.Short())
@@ -124,29 +138,6 @@ func upgrade() error {
 	}
 	fmt.Printf("upgraded %s to %s\n", target, latest)
 	return nil
-}
-
-// launchAgent starts the chosen agent attached to this terminal, pointed at
-// the zettaw proxy with this device's API key (created or rotated here if
-// needed) and the model the agents tab showed.
-func launchAgent(authClient *auth.Client, id string, l agents.Launch) error {
-	ag := agents.ByID(id)
-	if ag == nil {
-		return fmt.Errorf("unknown agent %q", id)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	dk, err := authClient.EnsureDeviceKey(ctx)
-	if err != nil {
-		return fmt.Errorf("%w (log in again to create this device's key)", err)
-	}
-	l.APIKey = dk.Key
-	cmd, cleanup, err := ag.Command(l)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	return cmd.Run()
 }
 
 // openURL opens the default browser at the verification URI. Unsupported

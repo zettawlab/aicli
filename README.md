@@ -37,7 +37,7 @@ zettaw
 
 1. **Sign in.** Choose `login` and confirm the code in your browser.
 2. **Pick a model** in the `models` tab.
-3. **Launch an agent** from the `agents` tab.
+3. **Launch an agent** from the `agents` tab, or [straight from your shell](#from-the-command-line) with `zettaw claude`.
 
 You need a package or credit to send requests. Buy a package from the `packages` tab, which opens the checkout in your browser.
 
@@ -66,6 +66,25 @@ Anything that changes your billing or an agent's configuration asks `y/n` first.
 | `r` | Refresh |
 | `pgup` `pgdn` | Page through a tab that does not fit the terminal |
 | `q` twice, or `ctrl+c` | Quit |
+
+## From the command line
+
+Once you have signed in, `zettaw <agent>` runs an agent without opening the app. The agents are `claude`, `codex`, `pi` and `goose`.
+
+```sh
+zettaw claude                              # the model you chose in the app
+zettaw claude --model opus-5-6             # another model, for this run only
+zettaw claude -p "explain this repo"       # no agent UI either: print the answer and exit
+zettaw codex exec "fix the failing test"
+zettaw pi -p "explain this repo"
+zettaw goose run -t "fix the failing test"
+```
+
+- `--model`, or `-m`, comes right after the agent's name. It takes a model id, or any part of one that matches a single model: `opus-5-6` finds `claude-opus-5-6`. If several match, zettaw lists them and exits.
+- Everything after that goes to the agent unchanged. Put `--` first to pass the agent an option that zettaw would take, as in `zettaw claude -- --model <id>`.
+- zettaw prints only to stderr and exits with the agent's own exit code, so this works in scripts and pipes. Errors in zettaw's own options exit with 2.
+
+`zettaw <agent>` is new after v1.2.0.
 
 ## What pays for a request
 
