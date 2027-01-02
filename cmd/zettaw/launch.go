@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,9 @@ func (e usageError) Error() string { return e.msg }
 
 // fail reports err on stderr and returns the exit code for it.
 func fail(err error) int {
+	if signedOut(err) {
+		err = errors.New("you are not signed in; run `zettaw login`")
+	}
 	fmt.Fprintf(os.Stderr, "zettaw: %v\n", err)
 	if errors.As(err, &usageError{}) {
 		return 2
@@ -73,14 +77,10 @@ func runAgent(ag *agents.Agent, args []string) int {
 	if !ag.Installed() {
 		return fail(fmt.Errorf("%s is not installed; install it with: %s", ag.Name, ag.Install))
 	}
-	cfg := config.Load()
 	ctx, cancel := context.WithTimeout(context.Background(), prepareTimeout)
 	defer cancel()
-	client, err := auth.NewClient(ctx, cfg)
-	if err != nil {
-		return fail(err)
-	}
-	if err := client.Load(); err != nil {
+	cfg, client, loadErr, err := connect(ctx)
+	if err := cmp.Or(err, loadErr); err != nil {
 		return fail(err)
 	}
 	settings, err := config.LoadSettings(cfg.SettingsPath)
@@ -89,9 +89,6 @@ func runAgent(ag *agents.Agent, args []string) int {
 	}
 	l, err := pickModel(ctx, client, model, settings.Model)
 	if err != nil {
-		if errors.Is(err, auth.ErrNotLoggedIn) || errors.Is(err, auth.ErrSessionExpired) {
-			err = errors.New("you are not signed in; run `zettaw` and choose login")
-		}
 		return fail(err)
 	}
 	l.ProxyURL, l.Extra = client.ProxyURL(), rest
@@ -118,7 +115,7 @@ func pickModel(ctx context.Context, c catalog, asked, saved string) (agents.Laun
 		if name == "" {
 			name = saved
 		}
-		if name == "" || errors.Is(err, auth.ErrNotLoggedIn) || errors.Is(err, auth.ErrSessionExpired) {
+		if name == "" || signedOut(err) {
 			return agents.Launch{}, err
 		}
 		fmt.Fprintf(os.Stderr, "zettaw: warning: could not check that %s is available: %v\n", name, err)
@@ -128,24 +125,13 @@ func pickModel(ctx context.Context, c catalog, asked, saved string) (agents.Laun
 	var m auth.Model
 	switch {
 	case asked != "":
-		found := auth.MatchModels(models, asked)
-		if len(found) == 0 {
-			return agents.Launch{}, usageError{fmt.Sprintf("no model matches %q; available: %s", asked, modelIDs(models))}
+		if m, err = findModel(models, asked); err != nil {
+			return agents.Launch{}, err
 		}
-		if len(found) > 1 {
-			return agents.Launch{}, usageError{fmt.Sprintf("%q matches more than one model: %s", asked, modelIDs(found))}
-		}
-		m = found[0]
 	case saved != "":
-		// older versions saved the display name
-		i := slices.IndexFunc(models, func(m auth.Model) bool { return m.ID == saved })
-		if i < 0 {
-			i = slices.IndexFunc(models, func(m auth.Model) bool { return m.Name == saved })
+		if m, err = savedModel(models, saved); err != nil {
+			return agents.Launch{}, err
 		}
-		if i < 0 {
-			return agents.Launch{}, fmt.Errorf("%s is no longer available; choose another in the models tab or pass --model", saved)
-		}
-		m = models[i]
 	default:
 		// without usage the default could spend credit a package would cover
 		usage, err := c.FetchUsage(ctx)
@@ -160,6 +146,31 @@ func pickModel(ctx context.Context, c catalog, asked, saved string) (agents.Laun
 		m = models[i]
 	}
 	return agents.Launch{Model: m.ID, ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens}, nil
+}
+
+// findModel returns the one model that name stands for.
+func findModel(models []auth.Model, name string) (auth.Model, error) {
+	switch found := auth.MatchModels(models, name); len(found) {
+	case 0:
+		return auth.Model{}, usageError{fmt.Sprintf("no model matches %q; available: %s", name, modelIDs(models))}
+	case 1:
+		return found[0], nil
+	default:
+		return auth.Model{}, usageError{fmt.Sprintf("%q matches more than one model: %s", name, modelIDs(found))}
+	}
+}
+
+// savedModel returns the model saved in the settings; older versions saved its
+// display name.
+func savedModel(models []auth.Model, saved string) (auth.Model, error) {
+	i := slices.IndexFunc(models, func(m auth.Model) bool { return m.ID == saved })
+	if i < 0 {
+		i = slices.IndexFunc(models, func(m auth.Model) bool { return m.Name == saved })
+	}
+	if i < 0 {
+		return auth.Model{}, fmt.Errorf("%s is no longer available; choose another with `zettaw models use <model>`", saved)
+	}
+	return models[i], nil
 }
 
 // modelIDs lists the ids of ms in alphabetical order.

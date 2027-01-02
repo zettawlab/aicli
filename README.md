@@ -69,7 +69,31 @@ Anything that changes your billing or an agent's configuration asks `y/n` first.
 
 ## From the command line
 
-Once you have signed in, `zettaw <agent>` runs an agent without opening the app. The agents are `claude`, `codex`, `pi` and `goose`.
+The everyday parts of the app also work as commands, for scripts and quick checks.
+
+| Command | What it does |
+| --- | --- |
+| `zettaw login` | Signs you in: prints a link and a code, and opens your browser. |
+| `zettaw logout` | Deletes this device's key and clears the session, without asking first. |
+| `zettaw usage` | Shows your credit, what is left of each package, and your tokens for the last 30 days. |
+| `zettaw packages` | Lists the packages you hold and the others on sale. |
+| `zettaw models` | Lists every model with its prices and what would pay for it. |
+| `zettaw models use <model>` | Makes it the model your agents use, as `enter` does in the app. |
+| `zettaw <agent>` | [Runs an agent](#running-an-agent). |
+
+`usage`, `packages` and `models` take `--json`:
+
+```sh
+zettaw models --json | jq -r '.[] | select(.paid_by == "package") | .id'
+```
+
+Buying a package, auto-renew and extra usage stay in the app, where you confirm each change.
+
+All of these except `zettaw <agent>` are new after v1.2.1.
+
+### Running an agent
+
+`zettaw <agent>` runs an agent without opening the app. The agents are `claude`, `codex`, `pi` and `goose`.
 
 ```sh
 zettaw claude                              # the model you chose in the app
@@ -84,7 +108,7 @@ zettaw goose run -t "fix the failing test"
 - Everything after that goes to the agent unchanged. Put `--` first to pass the agent an option that zettaw would take, as in `zettaw claude -- --model <id>`.
 - zettaw prints only to stderr and exits with the agent's own exit code, so this works in scripts and pipes. Errors in zettaw's own options exit with 2.
 
-`zettaw <agent>` is new after v1.2.0.
+`zettaw <agent>` is new in v1.2.1.
 
 ## What pays for a request
 

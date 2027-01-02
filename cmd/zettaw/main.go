@@ -26,6 +26,12 @@ const usage = `zettaw — connect your ai coding agents to zettaw.ai
 Usage:
   zettaw                                       open the interactive app
   zettaw <agent> [--model <id>] [arguments]    run an agent without opening the app
+  zettaw login                                 sign in
+  zettaw logout                                sign out and delete this device's key
+  zettaw usage [--json]                        show credit and what is left of your packages
+  zettaw packages [--json]                     list your packages and the ones on sale
+  zettaw models [--json]                       list models, prices and what pays for them
+  zettaw models use <model>                    choose the model agents run with
   zettaw upgrade                               install the latest version
   zettaw --version                             print the version
   zettaw --help                                show this help
@@ -62,6 +68,9 @@ func main() {
 			}
 			return
 		default:
+			if _, ok := commands[os.Args[1]]; ok {
+				os.Exit(runCommandNamed(os.Args[1], os.Args[2:]))
+			}
 			if ag := agents.ByID(os.Args[1]); ag != nil {
 				os.Exit(runAgent(ag, os.Args[2:]))
 			}

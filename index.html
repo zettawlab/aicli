@@ -540,20 +540,24 @@
 
     <section id="command-line" aria-labelledby="cl">
       <h2 id="cl">From the command line</h2>
-      <p class="sub">Once you have signed in, <code class="inline">zettaw &lt;agent&gt;</code> runs an agent without opening the app, in scripts too.</p>
+      <p class="sub">Run an agent or check your usage without opening the app, in scripts too. Put <code class="inline">zettaw</code> before each of these.</p>
       <table class="opts short">
-        <thead><tr><th scope="col">Part</th><th scope="col">What it does</th></tr></thead>
+        <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
         <tbody>
-          <tr><td>&lt;agent&gt;</td><td><code>claude</code>, <code>codex</code>, <code>pi</code> or <code>goose</code>. Runs with the model you chose in the app.</td></tr>
-          <tr><td>--model, -m</td><td>Another model, for this run only. Comes right after the agent's name. Part of an id is enough if it matches one model.</td></tr>
-          <tr><td>the rest</td><td>Goes to the agent unchanged, and its exit code comes back.</td></tr>
+          <tr><td>&lt;agent&gt;</td><td>Runs <code>claude</code>, <code>codex</code>, <code>pi</code> or <code>goose</code> with the model you chose. Add <code>--model</code> right after the name for another one, this run only. The rest goes to the agent unchanged.</td></tr>
+          <tr><td>usage</td><td>Your credit, what is left of each package, and your tokens for the last 30 days.</td></tr>
+          <tr><td>packages</td><td>The packages you hold and the others on sale.</td></tr>
+          <tr><td>models</td><td>Every model with its prices and what would pay for it. <code>models use opus-5-6</code> chooses the one your agents run with.</td></tr>
+          <tr><td>login</td><td>Signs you in. <code>logout</code> deletes this device's key and clears the session.</td></tr>
         </tbody>
       </table>
       <div class="example">zettaw claude
 zettaw claude --model opus-5-6
 zettaw claude -p "explain this repo"
 zettaw codex exec "fix the failing test"
-zettaw goose run -t "fix the failing test"</div>
+zettaw usage
+zettaw models --json</div>
+      <p class="sub" style="margin:16px 0 0"><code class="inline">usage</code>, <code class="inline">packages</code> and <code class="inline">models</code> take <code class="inline">--json</code>.</p>
     </section>
 
     <section aria-labelledby="op">
